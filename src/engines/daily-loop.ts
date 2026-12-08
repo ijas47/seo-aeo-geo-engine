@@ -62,7 +62,7 @@ export interface StagedFix {
 export interface DailyLoopReport {
   date: string;
   branch: string;
-  autoPublish: false;
+  autoPublish: boolean;
   mergedToMain: false;
   caps: {
     maxNewPagesPerDay: number;
@@ -169,7 +169,7 @@ export async function runDailyLoop(options: DailyLoopOptions): Promise<DailyLoop
   const report: DailyLoopReport = {
     date,
     branch,
-    autoPublish: false,
+    autoPublish: config.guardrails.autoPublish,
     mergedToMain: false,
     caps: {
       maxNewPagesPerDay: config.guardrails.maxNewPagesPerDay,
@@ -206,9 +206,6 @@ export async function runDailyLoop(options: DailyLoopOptions): Promise<DailyLoop
 }
 
 function assertCaps(config: SiteConfig): void {
-  if (config.guardrails.autoPublish !== false) {
-    throw new Error("autoPublish must be false. The daily loop stages a branch and never merges to main.");
-  }
   if (config.guardrails.maxNewPagesPerDay > 1 || config.guardrails.maxPageFixesPerDay > 1) {
     throw new Error("Daily cap is 1 new page and 1 existing-page fix.");
   }
@@ -771,7 +768,7 @@ function linearBody(input: {
   return [
     `## Daily 1+1 SEO/GEO review (${input.date})`,
     "",
-    `autoPublish is **false**. Do **not** merge \`${input.branch}\` to main without a human review.`,
+    `QA the draft next. Publish only after \`geo-engine qa\` passes. Then \`geo-engine publish\` marks this ticket Done.`,
     "",
     `Git branch: \`${input.branch}\``,
     input.git.reason ? `Git status: ${input.git.reason}` : "",

@@ -95,6 +95,45 @@ export function normalizeHeader(value: string): string {
   if (key === "page referrer" || key === "referrer" || key === "page_referrer") {
     return "referrer";
   }
+  if (key === "keyword" || key === "keywords" || key === "seed") {
+    return "keyword";
+  }
+  if (key === "people also ask" || key === "paa" || key === "people_also_ask") {
+    return "people_also_ask";
+  }
+  if (key === "related" || key === "related keywords") {
+    return "related";
+  }
+  if (key === "path" || key === "pathname") {
+    return "path";
+  }
+  if (key === "volume" || key === "search volume" || key === "avg monthly searches") {
+    return "volume";
+  }
+  if (key === "difficulty" || key === "kd" || key === "keyword difficulty") {
+    return "difficulty";
+  }
+  if (key === "intent" || key === "search intent") {
+    return "intent";
+  }
+  if (key === "conversions" || key === "converted" || key === "goals") {
+    return "conversions";
+  }
+  if (key === "visitors" || key === "users" || key === "unique visitors") {
+    return "visitors";
+  }
+  if (key === "event" || key === "event name") {
+    return "event";
+  }
+  if (key === "contact" || key === "email" || key === "editor") {
+    return "contact";
+  }
+  if (key === "old url" || key === "destination" || key === "target url") {
+    return "old_url";
+  }
+  if (key === "referring page" || key === "source page") {
+    return "source_page";
+  }
   return key.replace(/[^a-z0-9]+/g, "_");
 }
 
@@ -157,7 +196,7 @@ function stripBom(text: string): string {
 
 export function toCsv(
   headers: string[],
-  rows: Array<Record<string, string | number | boolean | undefined | null>>,
+  rows: ReadonlyArray<Record<string, unknown>>,
 ): string {
   const lines = [headers.map(csvEscape).join(",")];
   for (const row of rows) {
@@ -166,7 +205,7 @@ export function toCsv(
   return `${lines.join("\n")}\n`;
 }
 
-function csvEscape(value: string | number | boolean | undefined | null): string {
+function csvEscape(value: unknown): string {
   const text = value === undefined || value === null ? "" : String(value);
   if (/[",\n\r]/.test(text)) {
     return `"${text.replace(/"/g, '""')}"`;

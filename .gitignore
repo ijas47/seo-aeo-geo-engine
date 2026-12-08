@@ -3,5 +3,6 @@ dist/
 .env
 config/site.config.json
 data/
+content/published/
 .DS_Store
 *.log

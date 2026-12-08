@@ -36,6 +36,10 @@ export function configuredProviders(): LlmProvider[] {
   return providers;
 }
 
+export function firstConfiguredProvider(): LlmProvider | undefined {
+  return configuredProviders()[0];
+}
+
 export async function completePrompt(request: LlmRequest): Promise<LlmCompletion> {
   await loadDotEnv();
   if (request.provider === "gemini") {

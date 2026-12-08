@@ -22,11 +22,13 @@ export const BrandSchema = z.object({
 
 export const GuardrailsSchema = z
   .object({
-    autoPublish: z.literal(false),
+    autoPublish: z.boolean().default(false),
+    requireQaBeforePublish: z.boolean().default(true),
     maxNewPagesPerDay: z.number().int().min(0).max(1),
     maxPageFixesPerDay: z.number().int().min(0).max(1),
     minPassageWords: z.number().int().min(1),
     maxPassageWords: z.number().int().min(1),
+    maxReadingGrade: z.number().min(1).max(12).default(7),
   })
   .refine((guardrails) => guardrails.minPassageWords <= guardrails.maxPassageWords, {
     message: "minPassageWords must be less than or equal to maxPassageWords",

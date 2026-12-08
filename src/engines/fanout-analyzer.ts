@@ -71,10 +71,12 @@ const PatchBatchSchema = z.object({
 
 const DEFAULT_GUARDRAILS: Guardrails = {
   autoPublish: false,
+  requireQaBeforePublish: true,
   maxNewPagesPerDay: 1,
   maxPageFixesPerDay: 1,
   minPassageWords: 40,
   maxPassageWords: 80,
+  maxReadingGrade: 7,
 };
 
 const HEDGING =

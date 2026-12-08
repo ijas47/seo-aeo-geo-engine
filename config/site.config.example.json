@@ -15,7 +15,7 @@
         "AI citation tracker for ChatGPT, Perplexity, Gemini, and AI Overviews",
         "Verify-first backlink engine that checks the live URL before outreach",
         "JSON-LD entity graph for Organization, Person, Article, and FAQPage",
-        "PR-only staging with autoPublish locked to false"
+        "QA-gated publish: seventh-grade reading level, then webhook or content/published"
       ],
       "locations": [
         "Dubai, United Arab Emirates"
@@ -83,9 +83,11 @@
   ],
   "guardrails": {
     "autoPublish": false,
+    "requireQaBeforePublish": true,
     "maxNewPagesPerDay": 1,
     "maxPageFixesPerDay": 1,
     "minPassageWords": 40,
-    "maxPassageWords": 80
+    "maxPassageWords": 80,
+    "maxReadingGrade": 7
   }
 }

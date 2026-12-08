@@ -1,0 +1,54 @@
+name: Daily article pipeline
+
+on:
+  schedule:
+    - cron: "0 9 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: daily-article-pipeline
+  cancel-in-progress: false
+
+jobs:
+  article:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Ensure site config
+        run: |
+          if [ ! -f config/site.config.json ]; then
+            cp config/site.config.example.json config/site.config.json
+          fi
+
+      - name: Write, QA, and publish next Linear ticket
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          PERPLEXITY_API_KEY: ${{ secrets.PERPLEXITY_API_KEY }}
+          LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}
+          LINEAR_TEAM_ID: ${{ secrets.LINEAR_TEAM_ID }}
+          PUBLISH_WEBHOOK_URL: ${{ secrets.PUBLISH_WEBHOOK_URL }}
+          SCREENSHOTONE_ACCESS_KEY: ${{ secrets.SCREENSHOTONE_ACCESS_KEY }}
+          AUTO_PUBLISH: ${{ secrets.AUTO_PUBLISH }}
+        run: |
+          FLAGS="--ticket --json"
+          if [ "${AUTO_PUBLISH}" != "true" ]; then
+            FLAGS="--ticket --dry-run --json"
+            echo "AUTO_PUBLISH is not true. Running dry-run (QA only, no CMS post)."
+          fi
+          npx tsx src/cli.ts article $FLAGS || echo "No open Linear seo-write ticket or pipeline skipped."

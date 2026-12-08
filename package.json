@@ -1,6 +1,6 @@
 {
   "name": "seo-aeo-geo-engine",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Open-source SEO, AEO & GEO automation engine: daily 1+1 content/decay loop, query fan-out gap filler, AI citation tracker & verify-first backlink engine.",
   "type": "module",
   "license": "MIT",
@@ -37,6 +37,8 @@
     "dist",
     "config/site.config.example.json",
     "skills",
+    "examples",
+    ".env.example",
     "README.md",
     "LICENSE"
   ],

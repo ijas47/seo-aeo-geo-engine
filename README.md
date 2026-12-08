@@ -2,27 +2,30 @@
 
 Open-source engine for **Google SEO**, **answer engine optimization (AEO / GEO)**, and **verify-first backlinks**. One brand config drives schema.org JSON-LD, AI-profile facts, citation tracking prompts, and publishing guardrails so the site and the models that quote it stay in sync.
 
-This is not a bulk content mill. It writes slowly, stages everything as a pull request, and refuses outreach until the target URL is live.
+This is not a bulk content mill. It writes slowly, QA-gates every draft, and refuses outreach until the target URL is live. Email is never sent.
 
 ## What it solves
 
 - **Google SEO:** a daily **1+1 loop** — one new page, plus one decay or query-fan-out fix — instead of a firehose of thin posts.
+- **Weekly research → Linear → write → QA → publish:** SERP + GSC + converting pages become `[seo-write]` tickets; the article pipeline rewrites until QA passes, then posts if `autoPublish` is true.
 - **AI answer engines / GEO:** tracked buyer-intent prompts for ChatGPT, Perplexity, Gemini, and AI Overviews, with 40–80 word passages that are actually quotable.
 - **Entity consistency:** `Organization`, `Person` (`sameAs`), `Article`, and `FAQPage` JSON-LD generated from the same exact facts (pricing, features, locations, founders).
-- **Verify-first backlinks:** check the live URL before any outreach. No speculative pitches against 404s or unshipped drafts.
-- **No AI slop:** `autoPublish` is locked off. Caps are one new page and one fix per day. Passages outside the word window are rejected.
+- **Verify-first backlinks:** twelve tactics, live HTTP 200, pitch/result tracker. No speculative pitches against 404s. Never sends email.
+- **No AI slop:** seventh-grade reading level, slop-phrase bans, `requireQaBeforePublish: true`, 1+1 daily caps.
 
 ## Guardrails (built in)
 
 | Rule | Default |
 | --- | --- |
-| Auto-publish | `false` (PR staging only) |
+| Auto-publish | `false` (set `true` only after you trust the QA gate) |
+| QA before publish | `true` |
+| Max reading grade | `7` (Flesch-Kincaid) |
 | New pages / day | `1` |
 | Decay / fan-out fixes / day | `1` |
 | Citable passage length | `40–80` words |
-| Outreach | live URL verification required |
+| Outreach | live URL verification; never sends email |
 
-The config schema rejects `autoPublish: true` and anything above one new page or one fix per day.
+The schema still caps new pages and fixes at 1 per day. `autoPublish` is a boolean (example stays `false`). GitHub Actions never auto-merge the daily-loop PR. The article pipeline posts only when `autoPublish` is true **and** `AUTO_PUBLISH=true` is set as a secret.
 
 ## Quickstart
 
@@ -36,13 +39,14 @@ cp config/site.config.example.json config/site.config.json
 Edit `config/site.config.json`: brand name, canonical URL, one-line description, exact facts, founder `sameAs` URLs, competitor domains, and 20–50 buyer-intent prompts.
 
 ```bash
+cp .env.example .env
 npm run build
 npx geo-engine schema --type organization
 npx geo-engine guardrails
 npx geo-engine prompts
 ```
 
-`config/site.config.json` is gitignored. Keep secrets and live brand facts out of git.
+`config/site.config.json` and `.env` are gitignored. Keep secrets and live brand facts out of git.
 
 Every subcommand prints a readable table by default. Pass `--json` (global or per-command) for machine-readable output.
 
@@ -159,10 +163,12 @@ Verified opportunities land in `data/verified-backlink-queue.json` and `.csv` wi
 npx geo-engine backlinks --input examples/backlink-candidates.json --dry-run
 npx geo-engine backlinks --input data/ai-visibility.json --dry-run
 npx geo-engine backlinks --from-visibility data/ai-visibility.json --unlinked examples/unlinked-mentions.csv --broken examples/broken-competitor-backlinks.csv
-npx geo-engine backlinks --input examples/backlink-candidates.json --json
+npx geo-engine backlinks --tactic mentions --unlinked examples/unlinked-mentions.csv --dry-run
+npx geo-engine backlinks --tactic recover --input examples/own-urls.csv --dry-run
+npx geo-engine pitches
 ```
 
-`--input` auto-routes visibility reports vs candidate lists. `--dry-run` still fetches live; it skips writing `data/`.
+`--input` auto-routes visibility reports vs candidate lists. `--dry-run` still fetches live; it skips writing `data/`. `--tactic` runs one of 12 verify-first plays (recover, mentions, competitor, dead-resource, outdated, roundup, tool, template, research, journalist, visual, video). `pitches` records `draft|ready|sent|replied|linked|skipped`. Never sends email.
 
 ### `geo-engine schema --type <organization|person|article|faq>`
 
@@ -190,6 +196,17 @@ npx geo-engine prompts
 npx geo-engine guardrails
 npx geo-engine gsc --csv examples/gsc-performance.csv
 npx geo-engine ga4 --csv examples/ga4-referrals.csv
+npx geo-engine serp --csv examples/serp-keywords.csv
+npx geo-engine conversions --csv examples/conversions.csv
+npx geo-engine screenshot --url https://example.com
+npx geo-engine opportunities --serp-csv examples/serp-keywords.csv --dry-run
+npx geo-engine brief --keyword "how to get cited in chatgpt" --dry-run
+npx geo-engine write --keyword "how to get cited in chatgpt" --dry-run
+npx geo-engine qa --file content/draft.md
+npx geo-engine article --keyword "how to get cited in chatgpt" --dry-run
+npx geo-engine weekly-audit --gsc-csv examples/gsc-performance.csv --dry-run
+npx geo-engine feedback --note "Answer the query in sentence one."
+npx geo-engine linear list --lane seo-write
 ```
 
 ## MCP server
@@ -213,8 +230,22 @@ Canonical tools:
 | `check_ai_visibility` | `geo-engine ai-check` (limit 10; dry-run unless `persist`) |
 | `verify_backlink_targets` | `geo-engine backlinks` (dry-run by default; never email) |
 | `generate_entity_schema` | `geo-engine schema --type …` |
+| `research_opportunities` | `geo-engine opportunities` |
+| `write_content_brief` | `geo-engine brief` |
+| `write_article` | `geo-engine write` |
+| `qa_content` | `geo-engine qa` |
+| `publish_article` | `geo-engine publish` |
+| `run_article_pipeline` | `geo-engine article` |
+| `weekly_performance_audit` | `geo-engine weekly-audit` |
+| `conversion_focus` | `geo-engine conversions` |
+| `capture_screenshot` | `geo-engine screenshot` |
+| `serp_keywords` | `geo-engine serp` |
+| `founder_feedback` | `geo-engine feedback` |
+| `backlink_tactic` | `geo-engine backlinks --tactic` |
+| `pitch_tracker` | `geo-engine pitches` |
+| `linear_board` | `geo-engine linear` |
 
-Helpers also exposed: `gsc_opportunities`, `ga4_referrals`, `get_guardrails`, `list_tracked_prompts`.
+Helpers also exposed: `gsc_opportunities`, `ga4_referrals`, `get_guardrails`, `list_tracked_prompts`. Mutating MCP tools default to dry-run.
 
 ### Host registration (`mcpServers`)
 
@@ -240,26 +271,36 @@ Cursor / Claude Code / Grok: drop that object into the host MCP config, restart 
 
 Self-contained playbooks in `skills/`. Each one works with the CLI, the MCP tools, or a fully manual fallback (no binary required).
 
-| Skill | File | Daily outcome |
+| Skill | File | Outcome |
 | --- | --- | --- |
 | Daily 1+1 content and fix | [`skills/01-daily-content-and-fix.md`](skills/01-daily-content-and-fix.md) | 1 problem-first post + 1 decay/fan-out fix, staged as a human-reviewed PR |
 | Query fan-out optimizer | [`skills/02-query-fanout-optimizer.md`](skills/02-query-fanout-optimizer.md) | 6–10 sub-queries scored ANSWERED/PARTLY/MISSING; 40–80 word patches on the existing URL |
 | AI visibility tracker | [`skills/03-ai-visibility-tracker.md`](skills/03-ai-visibility-tracker.md) | Prompt × engine matrix, fact-drift vs `exactFacts`, citation share of voice |
 | Backlink / mention hunter | [`skills/04-backlink-mention-hunter.md`](skills/04-backlink-mention-hunter.md) | Listicle gaps, unlinked mentions, broken competitor links — live HTTP 200 before any outreach |
 | Parasite distribution | [`skills/05-parasite-distribution.md`](skills/05-parasite-distribution.md) | Real-founder presence on Reddit, LinkedIn, YouTube, directories; `sameAs` schema; zero astroturfing |
+| Opportunity research | [`skills/06-opportunity-research.md`](skills/06-opportunity-research.md) | Weekly SERP + GSC + conversions → Linear `[seo-write]` tickets |
+| Content brief | [`skills/07-content-brief.md`](skills/07-content-brief.md) | Outline, allowed facts, screenshot slot, founder notes |
+| Blog writer | [`skills/08-blog-writer.md`](skills/08-blog-writer.md) | One article; starts Linear; does not publish |
+| Content QA | [`skills/09-content-qa.md`](skills/09-content-qa.md) | Grade ≤ 7, anti-slop, exactFacts, image, CTA |
+| Article pipeline | [`skills/10-article-pipeline.md`](skills/10-article-pipeline.md) | Write → QA ≤ 3 rewrites → publish → Linear Done |
+| Performance audit | [`skills/11-performance-audit.md`](skills/11-performance-audit.md) | Weekly decay/striking/conversion/technical → `[seo-improve]` |
+| Conversion focus | [`skills/12-conversion-focus.md`](skills/12-conversion-focus.md) | PostHog or CSV converting paths steer keyword research |
+| Backlink tactics | [`skills/13-backlink-tactics.md`](skills/13-backlink-tactics.md) | All 12 verify-first plays; never email |
+| Pitch tracker | [`skills/14-pitch-tracker.md`](skills/14-pitch-tracker.md) | draft/ready/sent/replied/linked/skipped; recovered vs new |
+| Founder feedback | [`skills/15-founder-feedback.md`](skills/15-founder-feedback.md) | Closed loop notes applied on the next brief |
 
 Load a skill into Grok / Claude Code / Cursor by pointing the agent at the markdown file, or paste the workflow when the CLI is unavailable.
 
-## GitHub Action (daily PR)
+## GitHub Actions
 
-[`.github/workflows/daily-seo-loop.yml`](.github/workflows/daily-seo-loop.yml) runs on `cron: '0 6 * * *'` and `workflow_dispatch`.
+| Workflow | When | What |
+| --- | --- | --- |
+| [`.github/workflows/daily-seo-loop.yml`](.github/workflows/daily-seo-loop.yml) | `0 6 * * *` | 1+1 loop, open a PR, **never auto-merge** |
+| [`.github/workflows/weekly-opportunity-research.yml`](.github/workflows/weekly-opportunity-research.yml) | Mondays 07:00 UTC | SERP + GSC + conversions → Linear `[seo-write]` |
+| [`.github/workflows/weekly-performance-audit.yml`](.github/workflows/weekly-performance-audit.yml) | Mondays 08:00 UTC | Decay / striking / conversion / technical → `[seo-improve]` |
+| [`.github/workflows/daily-article-pipeline.yml`](.github/workflows/daily-article-pipeline.yml) | `0 9 * * *` | Next Linear ticket: write → QA → publish **only if** `AUTO_PUBLISH=true` |
 
-1. `npx tsx src/cli.ts daily-loop`
-2. Push `seo-loop/YYYY-MM-DD` if the loop created it
-3. `gh pr create --base main` for **human review**
-4. Never auto-merges
-
-Store optional secrets (`OPENAI_API_KEY`, `GSC_SITE_URL`, …) in the repo settings. `config/site.config.json` is gitignored; CI copies the example file when the live config is absent.
+Store optional secrets (`OPENAI_API_KEY`, `GSC_SITE_URL`, `LINEAR_API_KEY`, `SERPAPI_API_KEY`, `POSTHOG_API_KEY`, `SCREENSHOTONE_ACCESS_KEY`, `PUBLISH_WEBHOOK_URL`, `AUTO_PUBLISH`, …) in the repo settings. `config/site.config.json` is gitignored; CI copies the example file when the live config is absent. Copy `.env.example` locally.
 
 ## Entity graph
 
@@ -280,11 +321,11 @@ See `config/site.config.example.json`.
 - `brand.founders[].socialUrls` — become Person `sameAs` and roll up onto Organization `sameAs`.
 - `competitors` — domains used later by the gap filler.
 - `trackedPrompts` — 20–50 buyer-intent questions for ChatGPT, Perplexity, Gemini, and AI Overviews.
-- `guardrails` — publishing and passage caps.
+- `guardrails` — publishing, QA, reading grade, and passage caps.
 
 ## Status
 
-v0.1.0 ships the `geo-engine` CLI, the stdio MCP server (six canonical tools), five agent skills, the daily GitHub Action that opens a human-reviewed PR, config-driven entity JSON-LD, the pre-JS technical audit, query fan-out, GSC/GA4/Linear connectors, the AI citation monitor, and the verify-first backlink queue.
+v0.2.0 ships the full playbook loop: SERP / screenshot / PostHog connectors (CSV fallback), weekly opportunity research, content brief, writer, 7th-grade QA, QA-gated publish + Linear Done, weekly performance audits, conversion focus, founder feedback, twelve verify-first backlink tactics, pitch/result tracker, CLI + MCP for every engine, 15 skills, and GitHub Actions for daily 1+1 (PR only), weekly research, weekly audit, and the article pipeline (publish gated by `AUTO_PUBLISH`).
 
 ## License
 

@@ -6,10 +6,37 @@ import { Command } from "commander";
 import { ZodError } from "zod";
 import { loadGa4Report, type Ga4Report } from "./connectors/ga4.js";
 import { loadGscReport, type GscReport } from "./connectors/gsc.js";
+import {
+  completeLinearIssue,
+  listLinearIssues,
+  nextLinearIssue,
+  startLinearIssue,
+  type LinearLane,
+} from "./connectors/linear.js";
+import { loadConversionReport } from "./connectors/posthog.js";
+import { captureScreenshot } from "./connectors/screenshot.js";
+import { loadSerpReport } from "./connectors/serp.js";
 import { runCitationMonitor, type VisibilityReport } from "./engines/ai-citation-monitor.js";
+import { runArticlePipeline } from "./engines/article-pipeline.js";
+import { runBacklinkTactic } from "./engines/backlink-tactics.js";
 import { runBacklinkVerifier, type BacklinkQueue } from "./engines/backlink-verifier.js";
+import { runBlogWriter } from "./engines/blog-writer.js";
+import { runContentBrief } from "./engines/content-brief.js";
+import { runContentQa } from "./engines/content-qa.js";
+import { runConversionFocus } from "./engines/conversion-focus.js";
 import { runDailyLoop, type DailyLoopReport } from "./engines/daily-loop.js";
 import { runFanoutAnalyzer, type FanoutReport } from "./engines/fanout-analyzer.js";
+import { addFounderFeedback, loadFounderFeedback } from "./engines/founder-feedback.js";
+import { runOpportunityResearch } from "./engines/opportunity-research.js";
+import { runPerformanceAudit } from "./engines/performance-audit.js";
+import {
+  loadPitchStore,
+  pitchSummary,
+  recordPitchResult,
+  type BacklinkTactic,
+  type PitchStatus,
+} from "./engines/pitch-tracker.js";
+import { runPublisher } from "./engines/publisher.js";
 import { runTechnicalAudit, type TechnicalAuditReport } from "./engines/technical-audit.js";
 import { formatKeyValues, formatTable, printJson, printText } from "./lib/format.js";
 import type { LlmProvider } from "./lib/llm.js";
@@ -32,9 +59,9 @@ const program = new Command();
 program
   .name("geo-engine")
   .description(
-    "SEO, AEO, and GEO engine: audit, query fan-out, daily 1+1 loop, AI citation check, verify-first backlinks, and entity schema.",
+    "SEO, AEO, and GEO engine: audit, query fan-out, daily 1+1 loop, QA-gated publish, AI citation check, and verify-first backlinks.",
   )
-  .version("0.1.0")
+  .version("0.2.0")
   .option("-c, --config <path>", "Path to site config JSON", DEFAULT_CONFIG_PATH)
   .option("--json", "Print machine-readable JSON instead of a table", false);
 
@@ -176,6 +203,7 @@ program
   .option("--unlinked <path>", "CSV/JSON of unlinked brand mention URLs")
   .option("--broken <path>", "CSV/JSON of dead competitor backlink URLs")
   .option("--candidates <path>", "JSON/CSV candidate list")
+  .option("--tactic <name>", "recover|mentions|competitor|dead-resource|outdated|roundup|tool|template|research|journalist|visual|video")
   .option("--out-dir <path>", "Directory for verified-backlink-queue.json/csv (default data/)")
   .option("--max-pages <n>", "Max URLs to fetch live", "40")
   .option("--timeout <ms>", "Fetch timeout in milliseconds", "15000")
@@ -188,12 +216,31 @@ program
       unlinked?: string;
       broken?: string;
       candidates?: string;
+      tactic?: string;
       outDir?: string;
       maxPages: string;
       timeout: string;
       dryRun?: boolean;
     } & JsonOpt) => {
       const config = await readConfig();
+      if (options.tactic) {
+        const report = await runBacklinkTactic({
+          config,
+          tactic: options.tactic as BacklinkTactic,
+          ...(options.input !== undefined ? { input: options.input } : {}),
+          ...(options.fromVisibility !== undefined ? { visibility: options.fromVisibility } : {}),
+          ...(options.unlinked !== undefined ? { unlinked: options.unlinked } : {}),
+          ...(options.broken !== undefined ? { broken: options.broken } : {}),
+          ...(options.dryRun === true ? { dryRun: true } : {}),
+        });
+        emit(options, report, () =>
+          formatTable(
+            ["tactic", "pitches", "assets", "warnings"],
+            [[report.tactic, report.pitches.length, report.assets.length, report.warnings.join("; ")]],
+          ),
+        );
+        return;
+      }
       const routed = options.input !== undefined ? await routeBacklinkInput(options.input) : {};
       const report = await runBacklinkVerifier({
         config,
@@ -349,6 +396,8 @@ program
         ["maxPageFixesPerDay", config.guardrails.maxPageFixesPerDay],
         ["minPassageWords", config.guardrails.minPassageWords],
         ["maxPassageWords", config.guardrails.maxPassageWords],
+        ["requireQaBeforePublish", config.guardrails.requireQaBeforePublish],
+        ["maxReadingGrade", config.guardrails.maxReadingGrade],
       ]),
     );
   });
@@ -387,6 +436,422 @@ program
       ...(options.propertyId !== undefined ? { propertyId: options.propertyId } : {}),
     });
     emit(options, report, () => formatGa4(report));
+  });
+
+program
+  .command("opportunities")
+  .description("Weekly keyword opportunity research → Linear seo-write tickets")
+  .option("--serp-csv <path>", "Keyword CSV (keyword, volume, difficulty, paa)")
+  .option("--gsc-csv <path>", "GSC Performance CSV")
+  .option("--conversion-csv <path>", "PostHog/conversion CSV")
+  .option("--limit <n>", "Max tickets", "10")
+  .option("--dry-run", "Score only; do not create Linear tickets", false)
+  .option("--skip-linear", "Do not create Linear tickets", false)
+  .option("--json", "Print JSON instead of a table")
+  .action(
+    async (options: {
+      serpCsv?: string;
+      gscCsv?: string;
+      conversionCsv?: string;
+      limit: string;
+      dryRun?: boolean;
+      skipLinear?: boolean;
+    } & JsonOpt) => {
+      const config = await readConfig();
+      const report = await runOpportunityResearch({
+        config,
+        limit: parsePositiveInt(options.limit, "limit"),
+        ...(options.serpCsv !== undefined ? { serpCsv: options.serpCsv } : {}),
+        ...(options.gscCsv !== undefined ? { gscCsv: options.gscCsv } : {}),
+        ...(options.conversionCsv !== undefined ? { conversionCsv: options.conversionCsv } : {}),
+        ...(options.dryRun === true ? { dryRun: true } : {}),
+        ...(options.skipLinear === true ? { skipLinear: true } : {}),
+      });
+      emit(options, report, () =>
+        formatTable(
+          ["score", "keyword", "volume", "boost", "linear"],
+          report.opportunities.map((item) => [
+            item.score.toFixed(1),
+            item.keyword,
+            item.volume,
+            item.conversionBoost,
+            item.linear?.identifier ?? item.linear?.reason ?? "",
+          ]),
+          { maxWidth: 48 },
+        ),
+      );
+    },
+  );
+
+program
+  .command("brief")
+  .description("Content brief for a keyword or the next Linear seo-write ticket")
+  .option("--keyword <query>", "Target query")
+  .option("--ticket", "Pick the next Linear seo-write ticket", false)
+  .option("--serp-csv <path>", "Optional SERP CSV")
+  .option("--screenshot-url <url>", "Screenshot to embed")
+  .option("--dry-run", "Print brief without writing a file", false)
+  .option("--json", "Print JSON instead of a table")
+  .action(
+    async (options: {
+      keyword?: string;
+      ticket?: boolean;
+      serpCsv?: string;
+      screenshotUrl?: string;
+      dryRun?: boolean;
+    } & JsonOpt) => {
+      const config = await readConfig();
+      const brief = await runContentBrief({
+        config,
+        ...(options.keyword !== undefined ? { keyword: options.keyword } : {}),
+        ...(options.ticket === true ? { ticket: true } : {}),
+        ...(options.serpCsv !== undefined ? { serpCsv: options.serpCsv } : {}),
+        ...(options.screenshotUrl !== undefined ? { screenshotUrl: options.screenshotUrl } : {}),
+        ...(options.dryRun === true ? { dryRun: true } : {}),
+      });
+      emit(options, brief, () => brief.markdown);
+    },
+  );
+
+program
+  .command("write")
+  .description("Write (or pick up) one article. Does not publish.")
+  .option("--keyword <query>", "Target query")
+  .option("--file <path>", "Existing draft to load or rewrite")
+  .option("--ticket", "Pick the next Linear seo-write ticket", false)
+  .option("--screenshot-url <url>", "Screenshot path or URL")
+  .option("--dry-run", "Do not write files or start Linear", false)
+  .option("--json", "Print JSON instead of a table")
+  .action(
+    async (options: {
+      keyword?: string;
+      file?: string;
+      ticket?: boolean;
+      screenshotUrl?: string;
+      dryRun?: boolean;
+    } & JsonOpt) => {
+      const config = await readConfig();
+      const article = await runBlogWriter({
+        config,
+        ...(options.keyword !== undefined ? { keyword: options.keyword } : {}),
+        ...(options.file !== undefined ? { file: options.file } : {}),
+        ...(options.ticket === true ? { ticket: true } : {}),
+        ...(options.screenshotUrl !== undefined ? { screenshotUrl: options.screenshotUrl } : {}),
+        ...(options.dryRun === true ? { dryRun: true } : {}),
+      });
+      emit(options, article, () =>
+        formatKeyValues([
+          ["keyword", article.keyword],
+          ["title", article.title],
+          ["path", article.path],
+          ["linearId", article.linearId],
+        ]),
+      );
+    },
+  );
+
+program
+  .command("qa")
+  .description("QA a draft: 7th-grade, anti-slop, SEO, exactFacts, image, CTA")
+  .requiredOption("--file <path>", "Markdown draft")
+  .option("--json", "Print JSON instead of a table")
+  .action(async (options: { file: string } & JsonOpt) => {
+    const config = await readConfig();
+    const report = await runContentQa({ config, file: options.file });
+    emit(options, report, () =>
+      [
+        formatKeyValues([
+          ["file", report.file],
+          ["passed", report.passed],
+          ["grade", report.readingGrade],
+          ["words", report.wordCount],
+        ]),
+        "",
+        report.failures.length > 0
+          ? formatTable(
+              ["check", "detail"],
+              report.failures.map((item) => [item.check, item.detail]),
+              { maxWidth: 64 },
+            )
+          : "All QA checks passed.",
+      ].join("\n"),
+    );
+  });
+
+program
+  .command("publish")
+  .description("Publish a QA-passed article (CMS webhook or content/published) and complete Linear")
+  .requiredOption("--file <path>", "Markdown draft")
+  .option("--linear-id <id>", "Linear issue id to mark Done")
+  .option("--force", "Publish even if autoPublish is false (still requires QA unless --force with failed QA is refused)", false)
+  .option("--dry-run", "Do not copy, webhook, or complete Linear", false)
+  .option("--json", "Print JSON instead of a table")
+  .action(
+    async (options: { file: string; linearId?: string; force?: boolean; dryRun?: boolean } & JsonOpt) => {
+      const config = await readConfig();
+      const report = await runPublisher({
+        config,
+        file: options.file,
+        ...(options.linearId !== undefined ? { linearId: options.linearId } : {}),
+        ...(options.force === true ? { force: true } : {}),
+        ...(options.dryRun === true ? { dryRun: true } : {}),
+      });
+      emit(options, report, () =>
+        formatKeyValues([
+          ["file", report.file],
+          ["passedQa", report.passedQa],
+          ["autoPublish", report.autoPublish],
+          ["publishedPath", report.publishedPath],
+          ["webhook", report.webhook?.detail],
+          ["linear", report.linear?.identifier ?? report.linear?.reason],
+        ]),
+      );
+    },
+  );
+
+program
+  .command("article")
+  .description("Brief → write → QA loop (max 3) → publish if QA passes")
+  .option("--keyword <query>", "Target query")
+  .option("--file <path>", "Existing draft")
+  .option("--ticket", "Pick the next Linear seo-write ticket", false)
+  .option("--dry-run", "Do not write, publish, or complete Linear", false)
+  .option("--json", "Print JSON instead of a table")
+  .action(
+    async (options: { keyword?: string; file?: string; ticket?: boolean; dryRun?: boolean } & JsonOpt) => {
+      const config = await readConfig();
+      const report = await runArticlePipeline({
+        config,
+        ...(options.keyword !== undefined ? { keyword: options.keyword } : {}),
+        ...(options.file !== undefined ? { file: options.file } : {}),
+        ...(options.ticket === true ? { ticket: true } : {}),
+        ...(options.dryRun === true ? { dryRun: true } : {}),
+      });
+      emit(options, report, () =>
+        formatKeyValues([
+          ["keyword", report.keyword],
+          ["attempts", report.attempts],
+          ["path", report.article.path],
+          ["qa", report.qa.passed],
+          ["published", report.publish?.publishedPath ?? report.publish?.webhook?.detail ?? "not published"],
+        ]),
+      );
+    },
+  );
+
+program
+  .command("weekly-audit")
+  .description("Weekly performance audit → Linear seo-improve tickets")
+  .option("--gsc-csv <path>", "GSC Performance CSV")
+  .option("--conversion-csv <path>", "Conversion CSV")
+  .option("--screenshot", "Capture screenshots of audited URLs", false)
+  .option("--limit <n>", "Max tickets", "8")
+  .option("--dry-run", "Do not create Linear tickets", false)
+  .option("--skip-linear", "Do not create Linear tickets", false)
+  .option("--json", "Print JSON instead of a table")
+  .action(
+    async (options: {
+      gscCsv?: string;
+      conversionCsv?: string;
+      screenshot?: boolean;
+      limit: string;
+      dryRun?: boolean;
+      skipLinear?: boolean;
+    } & JsonOpt) => {
+      const config = await readConfig();
+      const report = await runPerformanceAudit({
+        config,
+        limit: parsePositiveInt(options.limit, "limit"),
+        ...(options.gscCsv !== undefined ? { gscCsv: options.gscCsv } : {}),
+        ...(options.conversionCsv !== undefined ? { conversionCsv: options.conversionCsv } : {}),
+        ...(options.screenshot === true ? { screenshot: true } : {}),
+        ...(options.dryRun === true ? { dryRun: true } : {}),
+        ...(options.skipLinear === true ? { skipLinear: true } : {}),
+      });
+      emit(options, report, () =>
+        formatTable(
+          ["kind", "page", "reason", "linear"],
+          report.tickets.map((item) => [
+            item.kind,
+            item.page,
+            item.reason,
+            item.linear?.identifier ?? item.linear?.reason ?? "",
+          ]),
+          { maxWidth: 42 },
+        ),
+      );
+    },
+  );
+
+program
+  .command("conversions")
+  .description("Pages that convert (PostHog API or CSV) so research follows customers")
+  .option("--csv <path>", "CSV with path, conversions, visitors")
+  .option("--event <name>", "PostHog conversion event name")
+  .option("--json", "Print JSON instead of a table")
+  .action(async (options: { csv?: string; event?: string } & JsonOpt) => {
+    const config = await readConfig();
+    const report = await runConversionFocus({
+      config,
+      ...(options.csv !== undefined ? { csv: options.csv } : {}),
+      ...(options.event !== undefined ? { event: options.event } : {}),
+    });
+    emit(options, report, () =>
+      [
+        report.instruction,
+        "",
+        formatTable(
+          ["path", "conversions", "visitors"],
+          report.conversions.topPaths.map((row) => [row.path, row.conversions, row.visitors]),
+        ),
+      ].join("\n"),
+    );
+  });
+
+program
+  .command("screenshot")
+  .description("Capture a page screenshot (ScreenshotOne, Urlbox, or HTML snapshot fallback)")
+  .requiredOption("--url <url>", "Page URL")
+  .option("--out-dir <path>", "Output directory", "data/screenshots")
+  .option("--json", "Print JSON instead of a table")
+  .action(async (options: { url: string; outDir: string } & JsonOpt) => {
+    const shot = await captureScreenshot(options.url, options.outDir);
+    emit(options, shot, () =>
+      formatKeyValues([
+        ["url", shot.url],
+        ["path", shot.path],
+        ["provider", shot.provider],
+        ["bytes", shot.bytes],
+        ["warning", shot.warning],
+      ]),
+    );
+  });
+
+program
+  .command("serp")
+  .description("Pull SERP keyword data (SerpAPI, DataForSEO, or CSV)")
+  .option("--csv <path>", "Keyword CSV")
+  .option("--seed <query>", "Single seed query")
+  .option("--json", "Print JSON instead of a table")
+  .action(async (options: { csv?: string; seed?: string } & JsonOpt) => {
+    const report = await loadSerpReport({
+      ...(options.csv !== undefined ? { csv: options.csv } : {}),
+      ...(options.seed !== undefined ? { seeds: [options.seed] } : {}),
+    });
+    emit(options, report, () =>
+      formatTable(
+        ["keyword", "volume", "position", "paa"],
+        report.keywords.map((item) => [item.keyword, item.volume, item.position ?? "", item.peopleAlsoAsk.length]),
+        { maxWidth: 48 },
+      ),
+    );
+  });
+
+program
+  .command("feedback")
+  .description("Save founder notes the writer and brief will apply next time")
+  .option("--note <text>", "Feedback to store")
+  .option("--list", "Print stored notes", false)
+  .option("--json", "Print JSON instead of a table")
+  .action(async (options: { note?: string; list?: boolean } & JsonOpt) => {
+    if (options.note) {
+      const entry = await addFounderFeedback(options.note);
+      emit(options, entry, () => `${entry.at}  ${entry.note}`);
+      return;
+    }
+    const store = await loadFounderFeedback();
+    emit(options, store, () =>
+      store.notes.length === 0
+        ? "No founder notes yet."
+        : formatTable(
+            ["at", "note"],
+            store.notes.map((item) => [item.at, item.note]),
+            { maxWidth: 72 },
+          ),
+    );
+  });
+
+program
+  .command("pitches")
+  .description("Pitch/result tracker (never sends email)")
+  .option("--id <id>", "Pitch id to update")
+  .option("--status <status>", "draft|ready|sent|replied|linked|skipped")
+  .option("--live-link <url>", "Resulting live URL")
+  .option("--result <text>", "What happened")
+  .option("--json", "Print JSON instead of a table")
+  .action(
+    async (options: { id?: string; status?: string; liveLink?: string; result?: string } & JsonOpt) => {
+      if (options.id && options.status) {
+        const pitch = await recordPitchResult({
+          id: options.id,
+          status: options.status as PitchStatus,
+          ...(options.liveLink !== undefined ? { liveLink: options.liveLink } : {}),
+          ...(options.result !== undefined ? { result: options.result } : {}),
+        });
+        emit(options, pitch, () => `${pitch.id}  ${pitch.status}  ${pitch.liveLink ?? ""}`);
+        return;
+      }
+      const store = await loadPitchStore();
+      emit(options, { summary: pitchSummary(store), pitches: store.pitches }, () =>
+        [
+          formatKeyValues(Object.entries(pitchSummary(store))),
+          "",
+          formatTable(
+            ["id", "tactic", "status", "source"],
+            store.pitches.map((item) => [item.id, item.tactic, item.status, item.sourceUrl]),
+            { maxWidth: 36 },
+          ),
+        ].join("\n"),
+      );
+    },
+  );
+
+const linear = program.command("linear").description("Linear SEO board: list, pick up, complete");
+
+linear
+  .command("list")
+  .option("--lane <lane>", "seo-write|seo-improve|seo-backlink|seo-review")
+  .option("--json", "Print JSON instead of a table")
+  .action(async (options: { lane?: string } & JsonOpt) => {
+    const issues = await listLinearIssues(options.lane as LinearLane | undefined);
+    emit(options, issues, () =>
+      issues.length === 0
+        ? "No open Linear SEO tickets (or Linear is not configured)."
+        : formatTable(
+            ["id", "identifier", "lane", "state", "title"],
+            issues.map((item) => [item.id, item.identifier, item.lane, item.state.name, item.title]),
+            { maxWidth: 40 },
+          ),
+    );
+  });
+
+linear
+  .command("next")
+  .option("--lane <lane>", "seo-write|seo-improve|seo-backlink|seo-review", "seo-write")
+  .option("--json", "Print JSON instead of a table")
+  .action(async (options: { lane: string } & JsonOpt) => {
+    const issue = await nextLinearIssue(options.lane as LinearLane);
+    emit(options, issue ?? { skipped: true }, () =>
+      issue ? `${issue.identifier}  ${issue.title}\n${issue.url}` : "No open ticket in that lane.",
+    );
+  });
+
+linear
+  .command("start")
+  .requiredOption("--id <id>", "Linear issue id")
+  .option("--json", "Print JSON instead of a table")
+  .action(async (options: { id: string } & JsonOpt) => {
+    const result = await startLinearIssue(options.id);
+    emit(options, result, () => result.identifier ?? result.reason ?? "updated");
+  });
+
+linear
+  .command("complete")
+  .requiredOption("--id <id>", "Linear issue id")
+  .option("--json", "Print JSON instead of a table")
+  .action(async (options: { id: string } & JsonOpt) => {
+    const result = await completeLinearIssue(options.id);
+    emit(options, result, () => result.identifier ?? result.reason ?? "completed");
   });
 
 await run(program);

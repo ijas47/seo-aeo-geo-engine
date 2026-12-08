@@ -5,13 +5,14 @@ description: Run the daily 1+1 SEO/GEO loop — one problem-first article plus o
 
 # Daily 1+1 content and fix
 
-Use this skill once per calendar day. The cap is **1 new page** and **1 existing-page fix**. `autoPublish` is locked to `false`. The git branch `seo-loop/YYYY-MM-DD` is the review surface, not production.
+Use this skill once per calendar day. The cap is **1 new page** and **1 existing-page fix**. This skill stages a PR and never merges to `main`. Publishing is a separate QA-gated pipeline (`geo-engine article`).
 
 ## Guardrails
 
 - New pages / day: `1`
 - Page fixes / day: `1`
 - Passage length: `40–80` words
+- Reading grade: `≤ 7` (Flesch-Kincaid)
 - Never merge to `main` from this skill
 - Never write a brand announcement, changelog, or "we are excited" post
 - If `seo-loop/YYYY-MM-DD` already exists, stop (daily cap already used)
