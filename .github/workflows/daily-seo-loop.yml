@@ -1,0 +1,82 @@
+name: Daily SEO loop
+
+on:
+  schedule:
+    - cron: "0 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: daily-seo-loop
+  cancel-in-progress: false
+
+jobs:
+  daily-loop:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Ensure site config
+        run: |
+          if [ ! -f config/site.config.json ]; then
+            cp config/site.config.example.json config/site.config.json
+          fi
+
+      - name: Configure git
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Run daily 1+1 loop
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          PERPLEXITY_API_KEY: ${{ secrets.PERPLEXITY_API_KEY }}
+          GSC_SITE_URL: ${{ secrets.GSC_SITE_URL }}
+          GOOGLE_APPLICATION_CREDENTIALS: ${{ secrets.GOOGLE_APPLICATION_CREDENTIALS }}
+          LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}
+          LINEAR_TEAM_ID: ${{ secrets.LINEAR_TEAM_ID }}
+        run: |
+          DATE=$(date -u +%F)
+          echo "DATE=$DATE" >> "$GITHUB_ENV"
+          npx tsx src/cli.ts daily-loop --skip-linear --json
+
+      - name: Open pull request for human review
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          BRANCH="seo-loop/${DATE}"
+          if ! git show-ref --verify --quiet "refs/heads/${BRANCH}"; then
+            echo "No ${BRANCH} branch created. Daily cap already used or nothing to stage."
+            exit 0
+          fi
+          git push -u origin "${BRANCH}"
+          gh pr create \
+            --base main \
+            --head "${BRANCH}" \
+            --title "seo-loop ${DATE}: 1 new page + 1 fix" \
+            --body "## Daily 1+1 SEO/GEO loop (${DATE})
+
+          autoPublish is **false**. Do **not** merge without a human review.
+
+          - 1 problem-first article
+          - 1 decay or striking-distance fix (40–80 word fan-out answers)
+
+          Opened by \`.github/workflows/daily-seo-loop.yml\` (\`cron: '0 6 * * *'\` + \`workflow_dispatch\`). This workflow never auto-merges to \`main\`.
+          " || echo "Pull request already exists for ${BRANCH}."

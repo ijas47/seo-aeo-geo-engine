@@ -4,13 +4,14 @@ import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { Command } from "commander";
 import { ZodError } from "zod";
-import { loadGa4Report } from "./connectors/ga4.js";
-import { loadGscReport } from "./connectors/gsc.js";
-import { runCitationMonitor } from "./engines/ai-citation-monitor.js";
-import { runBacklinkVerifier } from "./engines/backlink-verifier.js";
-import { runDailyLoop } from "./engines/daily-loop.js";
-import { runFanoutAnalyzer } from "./engines/fanout-analyzer.js";
-import { runTechnicalAudit } from "./engines/technical-audit.js";
+import { loadGa4Report, type Ga4Report } from "./connectors/ga4.js";
+import { loadGscReport, type GscReport } from "./connectors/gsc.js";
+import { runCitationMonitor, type VisibilityReport } from "./engines/ai-citation-monitor.js";
+import { runBacklinkVerifier, type BacklinkQueue } from "./engines/backlink-verifier.js";
+import { runDailyLoop, type DailyLoopReport } from "./engines/daily-loop.js";
+import { runFanoutAnalyzer, type FanoutReport } from "./engines/fanout-analyzer.js";
+import { runTechnicalAudit, type TechnicalAuditReport } from "./engines/technical-audit.js";
+import { formatKeyValues, formatTable, printJson, printText } from "./lib/format.js";
 import type { LlmProvider } from "./lib/llm.js";
 import { DEFAULT_CONFIG_PATH, loadSiteConfig, tryLoadSiteConfig } from "./config.js";
 import {
@@ -22,6 +23,7 @@ import {
   buildPersonJsonLd,
   findFounder,
   type FaqItem,
+  type JsonLdNode,
   type SiteConfig,
 } from "./schemas/entity-graph.js";
 
@@ -30,197 +32,70 @@ const program = new Command();
 program
   .name("geo-engine")
   .description(
-    "SEO, AEO, and GEO engine: entity JSON-LD, pre-JS technical audit, query fan-out, GSC/GA4 connectors, daily 1+1 loop, AI citation monitor, and verify-first backlinks.",
+    "SEO, AEO, and GEO engine: audit, query fan-out, daily 1+1 loop, AI citation check, verify-first backlinks, and entity schema.",
   )
   .version("0.1.0")
-  .option("-c, --config <path>", "Path to site config JSON", DEFAULT_CONFIG_PATH);
-
-const entity = program
-  .command("entity")
-  .description("Emit schema.org JSON-LD from brand facts in site config");
-
-entity
-  .command("organization")
-  .description("Organization JSON-LD with sameAs, offers, and founder references")
-  .action(async () => {
-    const config = await readConfig();
-    printJson(buildOrganizationJsonLd(config.brand));
-  });
-
-entity
-  .command("person")
-  .description("Person JSON-LD with sameAs social URLs")
-  .argument("[name]", "Founder name; defaults to the first founder")
-  .action(async (name?: string) => {
-    const config = await readConfig();
-    const founder = findFounder(config.brand, name);
-    printJson(buildPersonJsonLd(founder, config.brand));
-  });
-
-entity
-  .command("article")
-  .description("Article JSON-LD; passage must be 40–80 words unless config says otherwise")
-  .requiredOption("--headline <text>", "Article headline")
-  .requiredOption("--url <url>", "Canonical article URL")
-  .requiredOption("--date-published <date>", "ISO date published")
-  .requiredOption("--description <text>", "Short article description")
-  .requiredOption("--passage <text>", "Citable passage (guardrail word count)")
-  .option("--date-modified <date>", "ISO date modified")
-  .option("--author <name>", "Founder name used as author")
-  .action(
-    async (options: {
-      headline: string;
-      url: string;
-      datePublished: string;
-      description: string;
-      passage: string;
-      dateModified?: string;
-      author?: string;
-    }) => {
-      const config = await readConfig();
-      printJson(
-        buildArticleJsonLd({
-          brand: config.brand,
-          guardrails: config.guardrails,
-          headline: options.headline,
-          url: options.url,
-          datePublished: options.datePublished,
-          description: options.description,
-          passage: options.passage,
-          ...(options.dateModified !== undefined
-            ? { dateModified: options.dateModified }
-            : {}),
-          ...(options.author !== undefined ? { authorName: options.author } : {}),
-        }),
-      );
-    },
-  );
-
-entity
-  .command("faq")
-  .description("FAQPage JSON-LD from a JSON array of {question, answer}")
-  .requiredOption("--qa <path>", "Path to FAQ items JSON")
-  .option("--url <url>", "Canonical FAQ page URL")
-  .action(async (options: { qa: string; url?: string }) => {
-    const config = await readConfig();
-    const items = await readFaqItems(options.qa);
-    printJson(
-      buildFaqPageJsonLd({
-        brand: config.brand,
-        guardrails: config.guardrails,
-        items,
-        ...(options.url !== undefined ? { url: options.url } : {}),
-      }),
-    );
-  });
-
-entity
-  .command("graph")
-  .description("Combined @graph of Organization plus every Person")
-  .action(async () => {
-    const config = await readConfig();
-    printJson(buildEntityGraphJsonLd(config.brand));
-  });
-
-program
-  .command("prompts")
-  .description("Print tracked buyer-intent prompts")
-  .action(async () => {
-    const config = await readConfig();
-    printJson(config.trackedPrompts);
-  });
-
-program
-  .command("guardrails")
-  .description("Print the anti-spam publishing guardrails")
-  .action(async () => {
-    const config = await readConfig();
-    printJson(config.guardrails);
-  });
+  .option("-c, --config <path>", "Path to site config JSON", DEFAULT_CONFIG_PATH)
+  .option("--json", "Print machine-readable JSON instead of a table", false);
 
 program
   .command("audit")
   .description("Fetch raw HTML (no JS) and audit 20+ crawler/AI-bot signals")
-  .argument("<target>", "Page URL, sitemap URL, or local HTML/XML file")
+  .argument("<url>", "Page URL, sitemap URL, or local HTML/XML file")
   .option("--max-pages <n>", "Max sitemap pages to audit", "20")
   .option("--timeout <ms>", "Fetch timeout in milliseconds", "15000")
-  .action(async (target: string, options: { maxPages: string; timeout: string }) => {
-    const report = await runTechnicalAudit(target, {
+  .option("--json", "Print JSON instead of a table")
+  .action(async (url: string, options: { maxPages: string; timeout: string } & JsonOpt) => {
+    const report = await runTechnicalAudit(url, {
       maxPages: parsePositiveInt(options.maxPages, "max-pages"),
       timeoutMs: parsePositiveInt(options.timeout, "timeout"),
     });
-    printJson(report);
+    emit(options, report, () => formatAudit(report));
   });
 
 program
   .command("fanout")
-  .description("Decompose a buyer prompt into query fan-out and score the page; patch the existing URL only")
-  .requiredOption("--prompt <text>", "Buyer-intent prompt")
-  .requiredOption("--source <path>", "Page URL or local markdown/HTML file")
+  .description("Decompose a buyer prompt into 6–10 sub-queries and patch the existing page only")
+  .requiredOption("--prompt <query>", "Buyer-intent prompt")
+  .option("--target <url-or-file>", "Page URL or local markdown/HTML file")
+  .option("--source <url-or-file>", "Alias for --target")
   .option("--dry-run", "Heuristic fan-out; skip LLM even if API keys exist", false)
   .option("--model <id>", "OpenAI-compatible model id")
   .option("--base-url <url>", "OpenAI-compatible API base URL")
   .option("--timeout <ms>", "Fetch timeout in milliseconds", "15000")
+  .option("--json", "Print JSON instead of a table")
   .action(
     async (options: {
       prompt: string;
-      source: string;
+      target?: string;
+      source?: string;
       dryRun?: boolean;
       model?: string;
       baseUrl?: string;
       timeout: string;
-    }) => {
+    } & JsonOpt) => {
+      const target = options.target ?? options.source;
+      if (target === undefined) {
+        throw new Error("Provide --target <url-or-file> (or --source).");
+      }
       const config = await tryReadConfig();
       const report = await runFanoutAnalyzer({
         prompt: options.prompt,
-        source: options.source,
+        source: target,
         timeoutMs: parsePositiveInt(options.timeout, "timeout"),
         ...(options.dryRun === true ? { dryRun: true } : {}),
         ...(options.model !== undefined ? { model: options.model } : {}),
         ...(options.baseUrl !== undefined ? { baseUrl: options.baseUrl } : {}),
         ...(config !== undefined ? { config } : {}),
       });
-      printJson(report);
+      emit(options, report, () => formatFanout(report));
     },
   );
 
 program
-  .command("gsc")
-  .description("Pull GSC query/page metrics and list decay plus striking-distance opportunities")
-  .option("--csv <path>", "Exported GSC Performance CSV or JSON (no API required)")
-  .option("--csv-prior <path>", "Optional prior-window CSV when the main file has no Date column")
-  .option("--site-url <url>", "GSC property URL (or set GSC_SITE_URL)")
-  .option("--end-date <yyyy-mm-dd>", "Inclusive end date (default: two days ago)")
-  .action(
-    async (options: { csv?: string; csvPrior?: string; siteUrl?: string; endDate?: string }) => {
-      const report = await loadGscReport({
-        ...(options.csv !== undefined ? { csv: options.csv } : {}),
-        ...(options.csvPrior !== undefined ? { csvPrior: options.csvPrior } : {}),
-        ...(options.siteUrl !== undefined ? { siteUrl: options.siteUrl } : {}),
-        ...(options.endDate !== undefined ? { endDate: options.endDate } : {}),
-      });
-      printJson(report);
-    },
-  );
-
-program
-  .command("ga4")
-  .description("Separate organic Google sessions from ChatGPT, Perplexity, Gemini, Claude, and Copilot referrals")
-  .option("--csv <path>", "CSV with source, medium, sessions")
-  .option("--json <path>", "JSON array or {rows:[...]}")
-  .option("--property-id <id>", "GA4 property id (or set GA4_PROPERTY_ID)")
-  .action(async (options: { csv?: string; json?: string; propertyId?: string }) => {
-    const report = await loadGa4Report({
-      ...(options.csv !== undefined ? { csv: options.csv } : {}),
-      ...(options.json !== undefined ? { json: options.json } : {}),
-      ...(options.propertyId !== undefined ? { propertyId: options.propertyId } : {}),
-    });
-    printJson(report);
-  });
-
-program
-  .command("loop")
-  .description("Daily 1+1 loop: one painkiller article + one decay/fan-out fix, staged on seo-loop/YYYY-MM-DD (never merged)")
+  .command("daily-loop")
+  .alias("loop")
+  .description("Daily 1+1 loop: one painkiller article + one decay/fan-out fix on seo-loop/YYYY-MM-DD (never merged)")
   .option("--gsc-csv <path>", "GSC Performance CSV")
   .option("--gsc-csv-prior <path>", "Prior-window GSC CSV")
   .option("--ga4-csv <path>", "GA4 source/medium CSV")
@@ -229,6 +104,7 @@ program
   .option("--dry-run", "Plan only: no files, no git branch, no Linear ticket", false)
   .option("--skip-git", "Write files but do not create a git branch", false)
   .option("--skip-linear", "Do not create a Linear review issue", false)
+  .option("--json", "Print JSON instead of a table")
   .action(
     async (options: {
       gscCsv?: string;
@@ -239,7 +115,7 @@ program
       dryRun?: boolean;
       skipGit?: boolean;
       skipLinear?: boolean;
-    }) => {
+    } & JsonOpt) => {
       const config = await readConfig();
       const report = await runDailyLoop({
         config,
@@ -256,43 +132,46 @@ program
           ...(options.ga4Csv !== undefined ? { csv: options.ga4Csv } : {}),
         },
       });
-      printJson(report);
+      emit(options, report, () => formatDailyLoop(report));
     },
   );
 
 program
-  .command("citations")
-  .description("Query configured AI engines for tracked prompts and score brand citations, fact accuracy, competitors, and third-party URLs")
+  .command("ai-check")
+  .alias("citations")
+  .description("Query configured AI engines for tracked prompts; score citations, fact drift, and share of voice")
   .option("--engines <list>", "Comma-separated: openai,gemini,perplexity,openrouter")
-  .option("--limit <n>", "Max tracked prompts to query")
+  .option("--limit <n>", "Max tracked prompts to query", "10")
   .option("--fixture <path>", "Recorded AI answers JSON (no API keys required)")
   .option("--out <path>", "Persist timestamped runs (default data/ai-visibility.json)")
   .option("--dry-run", "Score only; do not write data/ai-visibility.json", false)
+  .option("--json", "Print JSON instead of a table")
   .action(
     async (options: {
       engines?: string;
-      limit?: string;
+      limit: string;
       fixture?: string;
       out?: string;
       dryRun?: boolean;
-    }) => {
+    } & JsonOpt) => {
       const config = await readConfig();
       const engines = parseEngines(options.engines);
       const report = await runCitationMonitor({
         config,
+        limit: parsePositiveInt(options.limit, "limit"),
         ...(engines !== undefined ? { engines } : {}),
-        ...(options.limit !== undefined ? { limit: parsePositiveInt(options.limit, "limit") } : {}),
         ...(options.fixture !== undefined ? { fixture: options.fixture } : {}),
         ...(options.out !== undefined ? { persistPath: options.out } : {}),
         ...(options.dryRun === true ? { dryRun: true } : {}),
       });
-      printJson(report);
+      emit(options, report, () => formatVisibility(report));
     },
   );
 
 program
   .command("backlinks")
   .description("Verify live URLs before outreach; export a manual review queue (never sends email)")
+  .option("--input <path>", "URL list, candidate JSON/CSV, or ai-visibility report")
   .option("--from-visibility <path>", "ai-visibility.json or a citations report")
   .option("--unlinked <path>", "CSV/JSON of unlinked brand mention URLs")
   .option("--broken <path>", "CSV/JSON of dead competitor backlink URLs")
@@ -301,8 +180,10 @@ program
   .option("--max-pages <n>", "Max URLs to fetch live", "40")
   .option("--timeout <ms>", "Fetch timeout in milliseconds", "15000")
   .option("--dry-run", "Verify but do not write queue files", false)
+  .option("--json", "Print JSON instead of a table")
   .action(
     async (options: {
+      input?: string;
       fromVisibility?: string;
       unlinked?: string;
       broken?: string;
@@ -311,8 +192,9 @@ program
       maxPages: string;
       timeout: string;
       dryRun?: boolean;
-    }) => {
+    } & JsonOpt) => {
       const config = await readConfig();
+      const routed = options.input !== undefined ? await routeBacklinkInput(options.input) : {};
       const report = await runBacklinkVerifier({
         config,
         maxPages: parsePositiveInt(options.maxPages, "max-pages"),
@@ -323,12 +205,496 @@ program
         ...(options.candidates !== undefined ? { candidates: options.candidates } : {}),
         ...(options.outDir !== undefined ? { outDir: options.outDir } : {}),
         ...(options.dryRun === true ? { dryRun: true } : {}),
+        ...routed,
       });
-      printJson(report);
+      emit(options, report, () => formatBacklinks(report));
     },
   );
 
+program
+  .command("schema")
+  .description("Generate schema.org JSON-LD from brand facts in site config")
+  .requiredOption("--type <organization|person|article|faq>", "Entity type to emit")
+  .option("--name <founder>", "Founder name for Person JSON-LD")
+  .option("--headline <text>", "Article headline")
+  .option("--url <url>", "Canonical URL for Article or FAQPage")
+  .option("--date-published <date>", "ISO date published")
+  .option("--description <text>", "Article description")
+  .option("--passage <text>", "Citable Article passage (guardrail word count)")
+  .option("--date-modified <date>", "ISO date modified")
+  .option("--author <name>", "Founder name used as Article author")
+  .option("--qa <path>", "FAQ items JSON array of {question, answer}")
+  .option("--json", "Print JSON instead of a table")
+  .action(
+    async (options: {
+      type: string;
+      name?: string;
+      headline?: string;
+      url?: string;
+      datePublished?: string;
+      description?: string;
+      passage?: string;
+      dateModified?: string;
+      author?: string;
+      qa?: string;
+    } & JsonOpt) => {
+      const node = await buildSchema(options);
+      emit(options, node, () => formatSchema(options.type, node));
+    },
+  );
+
+const entity = program
+  .command("entity")
+  .description("Alias for schema --type … (kept for compatibility)");
+
+entity
+  .command("organization")
+  .option("--json", "Print JSON instead of a table")
+  .action(async (options: JsonOpt) => {
+    const node = await buildSchema({ type: "organization" });
+    emit(options, node, () => formatSchema("organization", node));
+  });
+
+entity
+  .command("person")
+  .argument("[name]", "Founder name; defaults to the first founder")
+  .option("--json", "Print JSON instead of a table")
+  .action(async (name: string | undefined, options: JsonOpt) => {
+    const node = await buildSchema({ type: "person", ...(name !== undefined ? { name } : {}) });
+    emit(options, node, () => formatSchema("person", node));
+  });
+
+entity
+  .command("article")
+  .requiredOption("--headline <text>", "Article headline")
+  .requiredOption("--url <url>", "Canonical article URL")
+  .requiredOption("--date-published <date>", "ISO date published")
+  .requiredOption("--description <text>", "Short article description")
+  .requiredOption("--passage <text>", "Citable passage (guardrail word count)")
+  .option("--date-modified <date>", "ISO date modified")
+  .option("--author <name>", "Founder name used as author")
+  .option("--json", "Print JSON instead of a table")
+  .action(
+    async (options: {
+      headline: string;
+      url: string;
+      datePublished: string;
+      description: string;
+      passage: string;
+      dateModified?: string;
+      author?: string;
+    } & JsonOpt) => {
+      const node = await buildSchema({
+        type: "article",
+        headline: options.headline,
+        url: options.url,
+        datePublished: options.datePublished,
+        description: options.description,
+        passage: options.passage,
+        ...(options.dateModified !== undefined ? { dateModified: options.dateModified } : {}),
+        ...(options.author !== undefined ? { author: options.author } : {}),
+      });
+      emit(options, node, () => formatSchema("article", node));
+    },
+  );
+
+entity
+  .command("faq")
+  .requiredOption("--qa <path>", "Path to FAQ items JSON")
+  .option("--url <url>", "Canonical FAQ page URL")
+  .option("--json", "Print JSON instead of a table")
+  .action(async (options: { qa: string; url?: string } & JsonOpt) => {
+    const node = await buildSchema({
+      type: "faq",
+      qa: options.qa,
+      ...(options.url !== undefined ? { url: options.url } : {}),
+    });
+    emit(options, node, () => formatSchema("faq", node));
+  });
+
+entity
+  .command("graph")
+  .option("--json", "Print JSON instead of a table")
+  .action(async (options: JsonOpt) => {
+    const config = await readConfig();
+    const node = buildEntityGraphJsonLd(config.brand);
+    emit(options, node, () => formatSchema("graph", node));
+  });
+
+program
+  .command("prompts")
+  .description("Print tracked buyer-intent prompts")
+  .option("--json", "Print JSON instead of a table")
+  .action(async (options: JsonOpt) => {
+    const config = await readConfig();
+    emit(options, config.trackedPrompts, () =>
+      formatTable(
+        ["#", "prompt"],
+        config.trackedPrompts.map((prompt, index) => [index + 1, prompt]),
+        { maxWidth: 88 },
+      ),
+    );
+  });
+
+program
+  .command("guardrails")
+  .description("Print the anti-spam publishing guardrails")
+  .option("--json", "Print JSON instead of a table")
+  .action(async (options: JsonOpt) => {
+    const config = await readConfig();
+    emit(options, config.guardrails, () =>
+      formatKeyValues([
+        ["autoPublish", config.guardrails.autoPublish],
+        ["maxNewPagesPerDay", config.guardrails.maxNewPagesPerDay],
+        ["maxPageFixesPerDay", config.guardrails.maxPageFixesPerDay],
+        ["minPassageWords", config.guardrails.minPassageWords],
+        ["maxPassageWords", config.guardrails.maxPassageWords],
+      ]),
+    );
+  });
+
+program
+  .command("gsc")
+  .description("Pull GSC query/page metrics and list decay plus striking-distance opportunities")
+  .option("--csv <path>", "Exported GSC Performance CSV or JSON (no API required)")
+  .option("--csv-prior <path>", "Optional prior-window CSV when the main file has no Date column")
+  .option("--site-url <url>", "GSC property URL (or set GSC_SITE_URL)")
+  .option("--end-date <yyyy-mm-dd>", "Inclusive end date (default: two days ago)")
+  .option("--json", "Print JSON instead of a table")
+  .action(
+    async (options: { csv?: string; csvPrior?: string; siteUrl?: string; endDate?: string } & JsonOpt) => {
+      const report = await loadGscReport({
+        ...(options.csv !== undefined ? { csv: options.csv } : {}),
+        ...(options.csvPrior !== undefined ? { csvPrior: options.csvPrior } : {}),
+        ...(options.siteUrl !== undefined ? { siteUrl: options.siteUrl } : {}),
+        ...(options.endDate !== undefined ? { endDate: options.endDate } : {}),
+      });
+      emit(options, report, () => formatGsc(report));
+    },
+  );
+
+program
+  .command("ga4")
+  .description("Separate organic Google sessions from ChatGPT, Perplexity, Gemini, Claude, and Copilot referrals")
+  .option("--csv <path>", "CSV with source, medium, sessions")
+  .option("--json-file <path>", "JSON array or {rows:[...]}")
+  .option("--property-id <id>", "GA4 property id (or set GA4_PROPERTY_ID)")
+  .option("--json", "Print JSON instead of a table")
+  .action(async (options: { csv?: string; jsonFile?: string; propertyId?: string } & JsonOpt) => {
+    const report = await loadGa4Report({
+      ...(options.csv !== undefined ? { csv: options.csv } : {}),
+      ...(options.jsonFile !== undefined ? { json: options.jsonFile } : {}),
+      ...(options.propertyId !== undefined ? { propertyId: options.propertyId } : {}),
+    });
+    emit(options, report, () => formatGa4(report));
+  });
+
 await run(program);
+
+interface JsonOpt {
+  json?: boolean;
+}
+
+interface SchemaInput {
+  type: string;
+  name?: string;
+  headline?: string;
+  url?: string;
+  datePublished?: string;
+  description?: string;
+  passage?: string;
+  dateModified?: string;
+  author?: string;
+  qa?: string;
+}
+
+async function buildSchema(input: SchemaInput): Promise<JsonLdNode> {
+  const config = await readConfig();
+  const type = input.type.trim().toLowerCase();
+  if (type === "organization") {
+    return buildOrganizationJsonLd(config.brand);
+  }
+  if (type === "person") {
+    return buildPersonJsonLd(findFounder(config.brand, input.name), config.brand);
+  }
+  if (type === "article") {
+    if (!input.headline || !input.url || !input.datePublished || !input.description || !input.passage) {
+      throw new Error("schema --type article requires --headline, --url, --date-published, --description, and --passage.");
+    }
+    return buildArticleJsonLd({
+      brand: config.brand,
+      guardrails: config.guardrails,
+      headline: input.headline,
+      url: input.url,
+      datePublished: input.datePublished,
+      description: input.description,
+      passage: input.passage,
+      ...(input.dateModified !== undefined ? { dateModified: input.dateModified } : {}),
+      ...(input.author !== undefined ? { authorName: input.author } : {}),
+    });
+  }
+  if (type === "faq") {
+    if (input.qa === undefined) {
+      throw new Error("schema --type faq requires --qa <path>.");
+    }
+    return buildFaqPageJsonLd({
+      brand: config.brand,
+      guardrails: config.guardrails,
+      items: await readFaqItems(input.qa),
+      ...(input.url !== undefined ? { url: input.url } : {}),
+    });
+  }
+  if (type === "graph") {
+    return buildEntityGraphJsonLd(config.brand);
+  }
+  throw new Error(`Unknown schema type "${input.type}". Use organization, person, article, or faq.`);
+}
+
+async function routeBacklinkInput(path: string): Promise<{
+  visibility?: string;
+  candidates?: string;
+  unlinked?: string;
+}> {
+  const absolute = resolve(path);
+  const raw = await readFile(absolute, "utf8");
+  const trimmed = raw.trim();
+  if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+    const parsed: unknown = JSON.parse(trimmed);
+    if (isVisibilityPayload(parsed)) {
+      return { visibility: absolute };
+    }
+    return { candidates: absolute };
+  }
+  return { candidates: absolute };
+}
+
+function isVisibilityPayload(value: unknown): boolean {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    return false;
+  }
+  const record = value as Record<string, unknown>;
+  return "shareOfVoice" in record || "current" in record || "runs" in record;
+}
+
+function emit(options: JsonOpt, value: unknown, table: () => string): void {
+  if (wantsJson(options)) {
+    printJson(value);
+    return;
+  }
+  printText(table());
+}
+
+function wantsJson(options: JsonOpt): boolean {
+  return options.json === true || program.opts<{ json?: boolean }>().json === true;
+}
+
+function formatAudit(report: TechnicalAuditReport): string {
+  const blocks = [
+    formatKeyValues([
+      ["target", report.target],
+      ["kind", report.kind],
+      ["pages", report.summary.pages],
+      ["critical", report.summary.critical],
+      ["warning", report.summary.warning],
+      ["pass", report.summary.pass],
+      ["jsExecuted", report.jsExecuted],
+    ]),
+  ];
+  for (const page of report.pages) {
+    blocks.push("");
+    blocks.push(`# ${page.finalUrl}  (${page.status})`);
+    blocks.push(
+      formatTable(
+        ["sev", "id", "evidence", "after"],
+        page.signals.map((signal) => [signal.severity, signal.id, signal.evidence, signal.after]),
+        { maxWidth: 48 },
+      ),
+    );
+  }
+  return blocks.join("\n");
+}
+
+function formatFanout(report: FanoutReport): string {
+  const rows = report.subqueries.map((item) => [
+    item.coverage,
+    item.query,
+    item.wordCount ?? "",
+    item.reason,
+  ]);
+  return [
+    formatKeyValues([
+      ["prompt", report.prompt],
+      ["source", report.source.path],
+      ["mode", report.mode],
+      ["ANSWERED", report.summary.ANSWERED],
+      ["PARTLY", report.summary.PARTLY],
+      ["MISSING", report.summary.MISSING],
+      ["patches", report.patches.length],
+    ]),
+    "",
+    formatTable(["coverage", "sub-query", "words", "reason"], rows, { maxWidth: 56 }),
+    "",
+    report.antiScaledContent,
+  ].join("\n");
+}
+
+function formatDailyLoop(report: DailyLoopReport): string {
+  const lines = [
+    formatKeyValues([
+      ["date", report.date],
+      ["branch", report.branch],
+      ["autoPublish", report.autoPublish],
+      ["mergedToMain", report.mergedToMain],
+      ["newPage", report.newArticle?.title ?? "skipped"],
+      ["fix", report.pageFix?.page ?? "skipped"],
+      ["git", report.git.reason ?? (report.git.committed ? "committed" : "")],
+      ["linear", report.linear.identifier ?? report.linear.reason ?? ""],
+    ]),
+  ];
+  if (report.newArticle) {
+    lines.push("", `# new article\n${report.newArticle.query}\n${report.newArticle.path}`);
+  }
+  if (report.pageFix) {
+    lines.push("", `# page fix\n${report.pageFix.reason}\n${report.pageFix.path}`);
+  }
+  if (report.warnings.length > 0) {
+    lines.push("", "# warnings", ...report.warnings.map((item) => `- ${item}`));
+  }
+  return lines.join("\n");
+}
+
+function formatVisibility(report: VisibilityReport): string {
+  const sov = report.current.shareOfVoice;
+  const mentionRows = report.current.results.map((item) => [
+    item.engine,
+    item.mention,
+    item.hallucinationCount,
+    item.competitorsMentioned.join(", "),
+    item.prompt,
+  ]);
+  const listicleRows = report.current.topListicles.map((item) => [
+    item.citations,
+    item.kind,
+    item.brandPresent ? "brand" : "gap",
+    item.url,
+  ]);
+  return [
+    formatKeyValues([
+      ["mode", report.current.mode],
+      ["engines", report.current.engines.join(", ")],
+      ["prompts", sov.prompts],
+      ["cited_with_link", sov.brand.citedWithLink],
+      ["mentioned_unlinked", sov.brand.mentionedUnlinked],
+      ["absent", sov.brand.absent],
+      ["shareOfVoice", sov.brand.share],
+      ["sovDelta", report.delta.shareOfVoiceChange],
+      ["persistedTo", report.persistedTo ?? "not written"],
+    ]),
+    "",
+    formatTable(["engine", "mention", "drift", "competitors", "prompt"], mentionRows, { maxWidth: 48 }),
+    "",
+    "# listicles winning citations",
+    formatTable(["n", "kind", "brand", "url"], listicleRows, { maxWidth: 64 }),
+  ].join("\n");
+}
+
+function formatBacklinks(report: BacklinkQueue): string {
+  return [
+    formatKeyValues([
+      ["sendsEmail", report.sendsEmail],
+      ["autoOutreach", report.autoOutreach],
+      ["reviewRequired", report.reviewRequired],
+      ["ingested", report.candidatesIngested],
+      ["verified", report.verified.length],
+      ["discarded", report.discarded.length],
+      ["written", report.written ? `${report.written.json}` : "not written"],
+    ]),
+    "",
+    "# verified (manual send only)",
+    formatTable(
+      ["source", "rel", "author", "title", "url"],
+      report.verified.map((item) => [item.source, item.outboundRel, item.author ?? "", item.title, item.url]),
+      { maxWidth: 48 },
+    ),
+    "",
+    "# discarded",
+    formatTable(
+      ["reason", "status", "url", "detail"],
+      report.discarded.map((item) => [item.reason, item.httpStatus, item.url, item.detail]),
+      { maxWidth: 48 },
+    ),
+  ].join("\n");
+}
+
+function formatSchema(type: string, node: JsonLdNode): string {
+  const sameAs = Array.isArray(node.sameAs) ? node.sameAs.map(String).join(" ") : "";
+  return [
+    formatKeyValues([
+      ["type", String(node["@type"] ?? type)],
+      ["name", typeof node.name === "string" ? node.name : ""],
+      ["url", typeof node.url === "string" ? node.url : ""],
+      ["sameAs", sameAs],
+    ]),
+    "",
+    JSON.stringify(node, null, 2),
+  ].join("\n");
+}
+
+function formatGsc(report: GscReport): string {
+  return [
+    formatKeyValues([
+      ["source", report.source],
+      ["rows", report.totals.rows],
+      ["clicks", report.totals.clicks],
+      ["impressions", report.totals.impressions],
+      ["range", `${report.range.startDate} → ${report.range.endDate}`],
+    ]),
+    "",
+    "# decay (>15% drop, 28d vs prior 28d)",
+    formatTable(
+      ["clicksΔ", "imprΔ", "page", "reason"],
+      report.decayCandidates.map((item) => [
+        pct(item.clickChange),
+        pct(item.impressionChange),
+        item.page,
+        item.reason,
+      ]),
+    ),
+    "",
+    "# striking distance (pos 5–20)",
+    formatTable(
+      ["pos", "impr", "ctr", "query", "page"],
+      report.strikingDistance.map((item) => [
+        item.position.toFixed(1),
+        item.impressions,
+        pct(item.ctr),
+        item.query,
+        item.page ?? "",
+      ]),
+    ),
+  ].join("\n");
+}
+
+function formatGa4(report: Ga4Report): string {
+  return [
+    formatKeyValues([
+      ["source", report.source],
+      ["sessions", report.totals.sessions],
+      ["organicGoogle", report.organicGoogle.sessions],
+      ["aiReferrals", report.aiReferrals.sessions],
+      ["aiShare", report.aiReferrals.share],
+    ]),
+    "",
+    formatTable(
+      ["engine", "sessions"],
+      Object.entries(report.aiReferrals.byEngine).map(([engine, sessions]) => [engine, sessions]),
+    ),
+  ].join("\n");
+}
+
+function pct(value: number): string {
+  return `${(value * 100).toFixed(1)}%`;
+}
 
 async function run(cli: Command): Promise<void> {
   try {
@@ -383,16 +749,9 @@ function parsePositiveInt(value: string, flag: string): number {
 async function readFaqItems(path: string): Promise<FaqItem[]> {
   const raw = await readFile(resolve(path), "utf8");
   const parsed: unknown = JSON.parse(raw);
-  return zArray(parsed);
-}
-
-function zArray(value: unknown): FaqItem[] {
-  if (!Array.isArray(value)) {
+  if (!Array.isArray(parsed)) {
     throw new Error("FAQ payload must be a JSON array of {question, answer} objects.");
   }
-  return value.map((item) => FaqItemSchema.parse(item));
+  return parsed.map((item) => FaqItemSchema.parse(item));
 }
 
-function printJson(value: unknown): void {
-  process.stdout.write(`${JSON.stringify(value, null, 2)}\n`);
-}

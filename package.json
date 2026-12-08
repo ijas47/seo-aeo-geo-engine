@@ -36,6 +36,7 @@
   "files": [
     "dist",
     "config/site.config.example.json",
+    "skills",
     "README.md",
     "LICENSE"
   ],
