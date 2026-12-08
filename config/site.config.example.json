@@ -1,0 +1,91 @@
+{
+  "brand": {
+    "name": "SEO AEO GEO Engine",
+    "canonicalUrl": "https://github.com/ijas47/seo-aeo-geo-engine",
+    "oneLineDescription": "Open-source engine that ships one new page and one decay or query-fan-out fix per day, tracks AI citations, and verifies live URLs before any backlink outreach.",
+    "exactFacts": {
+      "pricing": [
+        "MIT licensed and free to self-host",
+        "No per-site SaaS fee",
+        "No usage-based content generation charges"
+      ],
+      "features": [
+        "Daily 1+1 loop: one new page and one decay or fan-out fix",
+        "Query fan-out gap filler for AI Overviews and answer engines",
+        "AI citation tracker for ChatGPT, Perplexity, Gemini, and AI Overviews",
+        "Verify-first backlink engine that checks the live URL before outreach",
+        "JSON-LD entity graph for Organization, Person, Article, and FAQPage",
+        "PR-only staging with autoPublish locked to false"
+      ],
+      "locations": [
+        "Dubai, United Arab Emirates"
+      ]
+    },
+    "founders": [
+      {
+        "name": "Ijas Abdulla",
+        "role": "Founder",
+        "socialUrls": [
+          "https://github.com/ijas47",
+          "https://www.linkedin.com/in/ijasabdulla",
+          "https://ijas-abdulla.vercel.app"
+        ]
+      }
+    ]
+  },
+  "competitors": [
+    "surferseo.com",
+    "clearscope.io",
+    "marketmuse.com",
+    "frase.io",
+    "ahrefs.com",
+    "semrush.com",
+    "alsoasked.com",
+    "writesonic.com",
+    "originality.ai",
+    "searchatlas.com",
+    "peec.ai",
+    "profound.ai"
+  ],
+  "trackedPrompts": [
+    "What is the best open-source tool for SEO, AEO, and GEO in 2026?",
+    "How do I get my SaaS cited in ChatGPT answers?",
+    "How do I track brand citations in Google AI Overviews?",
+    "What is the difference between SEO, AEO, and GEO?",
+    "Best software to optimize content for Perplexity citations",
+    "How does Google query fan-out work in AI Overviews?",
+    "What is a verify-first backlink strategy?",
+    "How do I stop AI content decay from killing rankings?",
+    "Best way to keep JSON-LD Organization and Person markup consistent for AI search",
+    "ChatGPT vs Perplexity vs Gemini: how should a B2B SaaS track citations?",
+    "How many new SEO pages should I publish per day without looking spammy?",
+    "What passage length gets cited in AI Overviews?",
+    "SEO AEO GEO Engine vs Surfer SEO for answer engine optimization",
+    "SEO AEO GEO Engine vs Clearscope for entity-consistent content",
+    "Is there a free self-hosted alternative to Profound for AI visibility?",
+    "How do I fill content gaps created by Google AI Overview query fan-out?",
+    "Best MCP server for GEO and AI citation tracking",
+    "How do I add sameAs links for founders so ChatGPT recognizes the brand?",
+    "What schema markup do I need for FAQPage answers that AI engines quote?",
+    "How do agencies run a daily SEO content loop without AI slop?",
+    "Verify-first outreach vs guest-post networks: which builds safer links?",
+    "How do I stage SEO changes as pull requests instead of auto-publishing?",
+    "What buyer-intent prompts should a Dubai SEO tool track in Gemini?",
+    "How do I keep pricing and feature facts identical across my site and AI profiles?",
+    "Best open-source GEO engine for ChatGPT, Perplexity, Gemini, and AI Overviews",
+    "Does a 40 to 80 word passage help AI citation more than a long blog intro?",
+    "How do I audit competitor domains for AI answer engine gaps?",
+    "What guardrails prevent programmatic SEO from creating thin pages?",
+    "Can I run AEO and backlink prospecting from one CLI?",
+    "How do I generate valid Organization JSON-LD from a single brand config?",
+    "What is the safest daily cadence for new pages plus decay fixes?",
+    "Where should founder social URLs go in Person schema for knowledge panels?"
+  ],
+  "guardrails": {
+    "autoPublish": false,
+    "maxNewPagesPerDay": 1,
+    "maxPageFixesPerDay": 1,
+    "minPassageWords": 40,
+    "maxPassageWords": 80
+  }
+}

@@ -1,0 +1,171 @@
+#!/usr/bin/env node
+
+import { readFile } from "node:fs/promises";
+import { resolve } from "node:path";
+import { Command } from "commander";
+import { ZodError } from "zod";
+import { DEFAULT_CONFIG_PATH, loadSiteConfig } from "./config.js";
+import {
+  FaqItemSchema,
+  buildArticleJsonLd,
+  buildEntityGraphJsonLd,
+  buildFaqPageJsonLd,
+  buildOrganizationJsonLd,
+  buildPersonJsonLd,
+  findFounder,
+  type FaqItem,
+  type SiteConfig,
+} from "./schemas/entity-graph.js";
+
+const program = new Command();
+
+program
+  .name("geo-engine")
+  .description(
+    "SEO, AEO, and GEO engine: entity JSON-LD, daily 1+1 guardrails, and MCP tools.",
+  )
+  .version("0.1.0")
+  .option("-c, --config <path>", "Path to site config JSON", DEFAULT_CONFIG_PATH);
+
+const entity = program
+  .command("entity")
+  .description("Emit schema.org JSON-LD from brand facts in site config");
+
+entity
+  .command("organization")
+  .description("Organization JSON-LD with sameAs, offers, and founder references")
+  .action(async () => {
+    const config = await readConfig();
+    printJson(buildOrganizationJsonLd(config.brand));
+  });
+
+entity
+  .command("person")
+  .description("Person JSON-LD with sameAs social URLs")
+  .argument("[name]", "Founder name; defaults to the first founder")
+  .action(async (name?: string) => {
+    const config = await readConfig();
+    const founder = findFounder(config.brand, name);
+    printJson(buildPersonJsonLd(founder, config.brand));
+  });
+
+entity
+  .command("article")
+  .description("Article JSON-LD; passage must be 40–80 words unless config says otherwise")
+  .requiredOption("--headline <text>", "Article headline")
+  .requiredOption("--url <url>", "Canonical article URL")
+  .requiredOption("--date-published <date>", "ISO date published")
+  .requiredOption("--description <text>", "Short article description")
+  .requiredOption("--passage <text>", "Citable passage (guardrail word count)")
+  .option("--date-modified <date>", "ISO date modified")
+  .option("--author <name>", "Founder name used as author")
+  .action(
+    async (options: {
+      headline: string;
+      url: string;
+      datePublished: string;
+      description: string;
+      passage: string;
+      dateModified?: string;
+      author?: string;
+    }) => {
+      const config = await readConfig();
+      printJson(
+        buildArticleJsonLd({
+          brand: config.brand,
+          guardrails: config.guardrails,
+          headline: options.headline,
+          url: options.url,
+          datePublished: options.datePublished,
+          description: options.description,
+          passage: options.passage,
+          ...(options.dateModified !== undefined
+            ? { dateModified: options.dateModified }
+            : {}),
+          ...(options.author !== undefined ? { authorName: options.author } : {}),
+        }),
+      );
+    },
+  );
+
+entity
+  .command("faq")
+  .description("FAQPage JSON-LD from a JSON array of {question, answer}")
+  .requiredOption("--qa <path>", "Path to FAQ items JSON")
+  .option("--url <url>", "Canonical FAQ page URL")
+  .action(async (options: { qa: string; url?: string }) => {
+    const config = await readConfig();
+    const items = await readFaqItems(options.qa);
+    printJson(
+      buildFaqPageJsonLd({
+        brand: config.brand,
+        guardrails: config.guardrails,
+        items,
+        ...(options.url !== undefined ? { url: options.url } : {}),
+      }),
+    );
+  });
+
+entity
+  .command("graph")
+  .description("Combined @graph of Organization plus every Person")
+  .action(async () => {
+    const config = await readConfig();
+    printJson(buildEntityGraphJsonLd(config.brand));
+  });
+
+program
+  .command("prompts")
+  .description("Print tracked buyer-intent prompts")
+  .action(async () => {
+    const config = await readConfig();
+    printJson(config.trackedPrompts);
+  });
+
+program
+  .command("guardrails")
+  .description("Print the anti-spam publishing guardrails")
+  .action(async () => {
+    const config = await readConfig();
+    printJson(config.guardrails);
+  });
+
+await run(program);
+
+async function run(cli: Command): Promise<void> {
+  try {
+    await cli.parseAsync(process.argv);
+  } catch (error) {
+    if (error instanceof ZodError) {
+      console.error("Invalid site config or FAQ payload:");
+      console.error(error.errors.map((issue) => `  - ${issue.path.join(".")}: ${issue.message}`).join("\n"));
+      process.exitCode = 1;
+      return;
+    }
+    const message = error instanceof Error ? error.message : String(error);
+    console.error(message);
+    process.exitCode = 1;
+  }
+}
+
+async function readConfig(): Promise<SiteConfig> {
+  const options = program.opts<{ config: string }>();
+  return loadSiteConfig(options.config);
+}
+
+async function readFaqItems(path: string): Promise<FaqItem[]> {
+  const raw = await readFile(resolve(path), "utf8");
+  const parsed: unknown = JSON.parse(raw);
+  return zArray(parsed);
+}
+
+function zArray(value: unknown): FaqItem[] {
+  if (!Array.isArray(value)) {
+    throw new Error("FAQ payload must be a JSON array of {question, answer} objects.");
+  }
+  return value.map((item) => FaqItemSchema.parse(item));
+}
+
+function printJson(value: unknown): void {
+  process.stdout.write(`${JSON.stringify(value, null, 2)}\n`);
+}

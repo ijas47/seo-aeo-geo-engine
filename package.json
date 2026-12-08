@@ -1,0 +1,62 @@
+{
+  "name": "seo-aeo-geo-engine",
+  "version": "0.1.0",
+  "description": "Open-source SEO, AEO & GEO automation engine: daily 1+1 content/decay loop, query fan-out gap filler, AI citation tracker & verify-first backlink engine.",
+  "type": "module",
+  "license": "MIT",
+  "author": "Ijas Abdulla",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ijas47/seo-aeo-geo-engine.git"
+  },
+  "bugs": {
+    "url": "https://github.com/ijas47/seo-aeo-geo-engine/issues"
+  },
+  "homepage": "https://github.com/ijas47/seo-aeo-geo-engine#readme",
+  "keywords": [
+    "seo",
+    "aeo",
+    "geo",
+    "ai-search",
+    "json-ld",
+    "mcp",
+    "answer-engine-optimization"
+  ],
+  "bin": {
+    "geo-engine": "./dist/cli.js"
+  },
+  "main": "./dist/schemas/entity-graph.js",
+  "types": "./dist/schemas/entity-graph.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/schemas/entity-graph.d.ts",
+      "import": "./dist/schemas/entity-graph.js"
+    }
+  },
+  "files": [
+    "dist",
+    "config/site.config.example.json",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc",
+    "dev": "tsx src/cli.ts",
+    "mcp": "tsx src/mcp-server.ts"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.24.3",
+    "cheerio": "^1.1.2",
+    "commander": "^14.0.2",
+    "googleapis": "^164.1.0",
+    "zod": "^3.25.76"
+  },
+  "devDependencies": {
+    "@types/node": "^24.10.1",
+    "tsx": "^4.21.0",
+    "typescript": "^5.9.3"
+  }
+}
