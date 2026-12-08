@@ -1,0 +1,11 @@
+Session source,Session medium,Sessions
+google,organic,1500
+bing,organic,40
+chatgpt.com,referral,120
+chat.openai.com,referral,30
+perplexity.ai,referral,45
+gemini.google.com,referral,18
+claude.ai,referral,12
+copilot.microsoft.com,referral,9
+(direct),(none),200
+newsletter,email,60

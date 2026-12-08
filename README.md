@@ -59,6 +59,9 @@ npx geo-engine entity faq --qa ./path/to/faq.json
 npx geo-engine audit https://example.com/page
 npx geo-engine audit https://example.com/sitemap.xml --max-pages 10
 npx geo-engine fanout --prompt "How do I get my SaaS cited in ChatGPT answers?" --source ./README.md --dry-run
+npx geo-engine gsc --csv examples/gsc-performance.csv
+npx geo-engine ga4 --csv examples/ga4-referrals.csv
+npx geo-engine loop --gsc-csv examples/gsc-performance.csv --ga4-csv examples/ga4-referrals.csv --dry-run
 ```
 
 Point at another config with `-c path/to/site.config.json`.
@@ -89,6 +92,36 @@ export OPENAI_API_KEY=...
 npx geo-engine fanout --prompt "Best open-source GEO engine" --source https://example.com/geo
 ```
 
+### GSC, GA4, and the daily 1+1 loop
+
+**Google Search Console** reads the Search Console API (service account JSON or OAuth refresh token) or a Performance CSV:
+
+- `GOOGLE_APPLICATION_CREDENTIALS` / `GSC_SERVICE_ACCOUNT_JSON`
+- `GSC_OAUTH_CLIENT_ID`, `GSC_OAUTH_CLIENT_SECRET`, `GSC_OAUTH_REFRESH_TOKEN`
+- `GSC_SITE_URL` (e.g. `https://example.com/` or `sc-domain:example.com`)
+
+It pulls up to 16 months of query and page rows and returns:
+
+- **Decay candidates** — pages whose clicks or impressions dropped more than 15% in the last 28 days vs the prior 28 days.
+- **Striking-distance opportunities** — queries in positions 5–20 with enough impressions and CTR below the position benchmark.
+
+**GA4** uses the Data API (`GA4_PROPERTY_ID`) or a source/medium CSV and splits sessions into organic Google vs AI referrers: `chatgpt.com`, `perplexity.ai`, `gemini.google.com`, `claude.ai`, `copilot.microsoft.com`.
+
+**Linear** is optional. When `LINEAR_API_KEY` and `LINEAR_TEAM_ID` are set, the daily loop opens a review issue with the staged branch, target queries, and a reminder not to merge to `main`. Missing env vars skip the ticket.
+
+**Daily loop** (`geo-engine loop`) enforces `maxNewPagesPerDay: 1`, `maxPageFixesPerDay: 1`, and `autoPublish: false`:
+
+1. Draft **one** problem-first article from a high-intent painkiller query (`how to…`, `[competitor] alternative`, `[workflow] for [persona]`). Never a brand announcement. The markdown includes answer-first H2s, a comparison table, and valid `Article` + `FAQPage` JSON-LD.
+2. Patch **one** decaying or striking-distance page with 40–80 word fan-out answers and internal links.
+3. Commit those files on `seo-loop/YYYY-MM-DD` and open a Linear review issue when `LINEAR_API_KEY` and `LINEAR_TEAM_ID` are set.
+4. **Never merge to `main`.** If that branch already exists, the loop stops (one run per day).
+
+```bash
+npx geo-engine loop --gsc-csv examples/gsc-performance.csv --dry-run
+# live staging (still no merge):
+npx geo-engine loop --gsc-csv examples/gsc-performance.csv --skip-linear
+```
+
 ### MCP
 
 ```bash
@@ -108,6 +141,9 @@ Tools:
 - `list_tracked_prompts`
 - `technical_audit`
 - `fanout_analyze`
+- `gsc_opportunities`
+- `ga4_referrals`
+- `daily_loop` (dry-run by default)
 
 Example host config:
 
@@ -148,7 +184,7 @@ See `config/site.config.example.json`.
 
 ## Status
 
-v0.1.0 ships config, entity JSON-LD, the pre-JS technical audit, and the query fan-out analyzer. The daily 1+1 loop, citation tracker, and verify-first backlink engine land in follow-up commits.
+v0.1.0 ships config, entity JSON-LD, the pre-JS technical audit, query fan-out, GSC/GA4/Linear connectors, and the daily 1+1 staged loop. The citation tracker and verify-first backlink engine land in follow-up commits.
 
 ## License
 

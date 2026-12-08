@@ -3,6 +3,9 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
+import { loadGa4Report } from "./connectors/ga4.js";
+import { loadGscReport } from "./connectors/gsc.js";
+import { runDailyLoop } from "./engines/daily-loop.js";
 import { runFanoutAnalyzer } from "./engines/fanout-analyzer.js";
 import { runTechnicalAudit } from "./engines/technical-audit.js";
 import { DEFAULT_CONFIG_PATH, loadSiteConfig, tryLoadSiteConfig } from "./config.js";
@@ -162,6 +165,70 @@ server.tool(
       source,
       ...(dryRun === true ? { dryRun: true } : {}),
       ...(config !== undefined ? { config } : {}),
+    });
+    return text(report);
+  },
+);
+
+server.tool(
+  "gsc_opportunities",
+  "Load Google Search Console metrics (API or CSV) and return decay candidates (>15% drop over 28 days) plus striking-distance queries (positions 5–20, weak CTR).",
+  {
+    csv: z.string().optional().describe("Path to GSC Performance CSV/JSON"),
+    csvPrior: z.string().optional().describe("Optional prior-window CSV"),
+    siteUrl: z.string().optional(),
+  },
+  async ({ csv, csvPrior, siteUrl }) => {
+    const report = await loadGscReport({
+      ...(csv !== undefined ? { csv } : {}),
+      ...(csvPrior !== undefined ? { csvPrior } : {}),
+      ...(siteUrl !== undefined ? { siteUrl } : {}),
+    });
+    return text(report);
+  },
+);
+
+server.tool(
+  "ga4_referrals",
+  "Separate traditional organic Google sessions from AI answer engine referrals (chatgpt.com, perplexity.ai, gemini.google.com, claude.ai, copilot.microsoft.com).",
+  {
+    csv: z.string().optional(),
+    json: z.string().optional(),
+    propertyId: z.string().optional(),
+  },
+  async ({ csv, json, propertyId }) => {
+    const report = await loadGa4Report({
+      ...(csv !== undefined ? { csv } : {}),
+      ...(json !== undefined ? { json } : {}),
+      ...(propertyId !== undefined ? { propertyId } : {}),
+    });
+    return text(report);
+  },
+);
+
+server.tool(
+  "daily_loop",
+  "Plan the daily 1+1 loop (one painkiller article + one decay/fan-out fix). Defaults to dry-run so MCP never writes git or merges to main.",
+  {
+    gscCsv: z.string().optional(),
+    ga4Csv: z.string().optional(),
+    dryRun: z.boolean().optional().describe("Default true in MCP"),
+    date: z.string().optional(),
+  },
+  async ({ gscCsv, ga4Csv, dryRun, date }) => {
+    const config = await loadSiteConfig(configPath);
+    const report = await runDailyLoop({
+      config,
+      dryRun: dryRun !== false,
+      skipGit: true,
+      skipLinear: dryRun !== false,
+      ...(date !== undefined ? { date } : {}),
+      gsc: {
+        ...(gscCsv !== undefined ? { csv: gscCsv } : {}),
+      },
+      ga4: {
+        ...(ga4Csv !== undefined ? { csv: ga4Csv } : {}),
+      },
     });
     return text(report);
   },

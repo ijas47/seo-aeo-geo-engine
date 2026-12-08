@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { extname, resolve } from "node:path";
 import { z } from "zod";
 import { fetchRaw, isHttpUrl, loadHtml } from "../lib/crawler.js";
+import { loadDotEnv } from "../lib/env.js";
 import {
   countWords,
   type Brand,
@@ -792,36 +793,4 @@ function parseJsonContent(content: string): unknown {
   const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
   const raw = fenced?.[1]?.trim() ?? trimmed;
   return JSON.parse(raw) as unknown;
-}
-
-async function loadDotEnv(): Promise<void> {
-  try {
-    const raw = await readFile(resolve(".env"), "utf8");
-    for (const line of raw.split(/\r?\n/)) {
-      const trimmed = line.trim();
-      if (trimmed.length === 0 || trimmed.startsWith("#")) {
-        continue;
-      }
-      const eq = trimmed.indexOf("=");
-      if (eq <= 0) {
-        continue;
-      }
-      const key = trimmed.slice(0, eq).trim();
-      let value = trimmed.slice(eq + 1).trim();
-      if (
-        (value.startsWith('"') && value.endsWith('"')) ||
-        (value.startsWith("'") && value.endsWith("'"))
-      ) {
-        value = value.slice(1, -1);
-      }
-      if (process.env[key] === undefined) {
-        process.env[key] = value;
-      }
-    }
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code !== "ENOENT") {
-      throw error;
-    }
-  }
 }

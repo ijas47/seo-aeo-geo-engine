@@ -4,6 +4,9 @@ import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { Command } from "commander";
 import { ZodError } from "zod";
+import { loadGa4Report } from "./connectors/ga4.js";
+import { loadGscReport } from "./connectors/gsc.js";
+import { runDailyLoop } from "./engines/daily-loop.js";
 import { runFanoutAnalyzer } from "./engines/fanout-analyzer.js";
 import { runTechnicalAudit } from "./engines/technical-audit.js";
 import { DEFAULT_CONFIG_PATH, loadSiteConfig, tryLoadSiteConfig } from "./config.js";
@@ -24,7 +27,7 @@ const program = new Command();
 program
   .name("geo-engine")
   .description(
-    "SEO, AEO, and GEO engine: entity JSON-LD, pre-JS technical audit, query fan-out, and MCP tools.",
+    "SEO, AEO, and GEO engine: entity JSON-LD, pre-JS technical audit, query fan-out, GSC/GA4 connectors, and the daily 1+1 staged loop.",
   )
   .version("0.1.0")
   .option("-c, --config <path>", "Path to site config JSON", DEFAULT_CONFIG_PATH);
@@ -173,6 +176,82 @@ program
         ...(options.model !== undefined ? { model: options.model } : {}),
         ...(options.baseUrl !== undefined ? { baseUrl: options.baseUrl } : {}),
         ...(config !== undefined ? { config } : {}),
+      });
+      printJson(report);
+    },
+  );
+
+program
+  .command("gsc")
+  .description("Pull GSC query/page metrics and list decay plus striking-distance opportunities")
+  .option("--csv <path>", "Exported GSC Performance CSV or JSON (no API required)")
+  .option("--csv-prior <path>", "Optional prior-window CSV when the main file has no Date column")
+  .option("--site-url <url>", "GSC property URL (or set GSC_SITE_URL)")
+  .option("--end-date <yyyy-mm-dd>", "Inclusive end date (default: two days ago)")
+  .action(
+    async (options: { csv?: string; csvPrior?: string; siteUrl?: string; endDate?: string }) => {
+      const report = await loadGscReport({
+        ...(options.csv !== undefined ? { csv: options.csv } : {}),
+        ...(options.csvPrior !== undefined ? { csvPrior: options.csvPrior } : {}),
+        ...(options.siteUrl !== undefined ? { siteUrl: options.siteUrl } : {}),
+        ...(options.endDate !== undefined ? { endDate: options.endDate } : {}),
+      });
+      printJson(report);
+    },
+  );
+
+program
+  .command("ga4")
+  .description("Separate organic Google sessions from ChatGPT, Perplexity, Gemini, Claude, and Copilot referrals")
+  .option("--csv <path>", "CSV with source, medium, sessions")
+  .option("--json <path>", "JSON array or {rows:[...]}")
+  .option("--property-id <id>", "GA4 property id (or set GA4_PROPERTY_ID)")
+  .action(async (options: { csv?: string; json?: string; propertyId?: string }) => {
+    const report = await loadGa4Report({
+      ...(options.csv !== undefined ? { csv: options.csv } : {}),
+      ...(options.json !== undefined ? { json: options.json } : {}),
+      ...(options.propertyId !== undefined ? { propertyId: options.propertyId } : {}),
+    });
+    printJson(report);
+  });
+
+program
+  .command("loop")
+  .description("Daily 1+1 loop: one painkiller article + one decay/fan-out fix, staged on seo-loop/YYYY-MM-DD (never merged)")
+  .option("--gsc-csv <path>", "GSC Performance CSV")
+  .option("--gsc-csv-prior <path>", "Prior-window GSC CSV")
+  .option("--ga4-csv <path>", "GA4 source/medium CSV")
+  .option("--content-dir <path>", "Directory for staged markdown", "content")
+  .option("--date <yyyy-mm-dd>", "Loop date (default: today UTC)")
+  .option("--dry-run", "Plan only: no files, no git branch, no Linear ticket", false)
+  .option("--skip-git", "Write files but do not create a git branch", false)
+  .option("--skip-linear", "Do not create a Linear review issue", false)
+  .action(
+    async (options: {
+      gscCsv?: string;
+      gscCsvPrior?: string;
+      ga4Csv?: string;
+      contentDir: string;
+      date?: string;
+      dryRun?: boolean;
+      skipGit?: boolean;
+      skipLinear?: boolean;
+    }) => {
+      const config = await readConfig();
+      const report = await runDailyLoop({
+        config,
+        contentDir: options.contentDir,
+        ...(options.date !== undefined ? { date: options.date } : {}),
+        ...(options.dryRun === true ? { dryRun: true } : {}),
+        ...(options.skipGit === true ? { skipGit: true } : {}),
+        ...(options.skipLinear === true ? { skipLinear: true } : {}),
+        gsc: {
+          ...(options.gscCsv !== undefined ? { csv: options.gscCsv } : {}),
+          ...(options.gscCsvPrior !== undefined ? { csvPrior: options.gscCsvPrior } : {}),
+        },
+        ga4: {
+          ...(options.ga4Csv !== undefined ? { csv: options.ga4Csv } : {}),
+        },
       });
       printJson(report);
     },
