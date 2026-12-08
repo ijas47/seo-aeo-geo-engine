@@ -24,3 +24,17 @@ export async function loadSiteConfig(
 
   return SiteConfigSchema.parse(JSON.parse(raw) as unknown);
 }
+
+export async function tryLoadSiteConfig(
+  configPath = DEFAULT_CONFIG_PATH,
+): Promise<SiteConfig | undefined> {
+  try {
+    return await loadSiteConfig(configPath);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (message.includes("Site config not found")) {
+      return undefined;
+    }
+    throw error;
+  }
+}

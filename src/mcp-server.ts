@@ -3,7 +3,9 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
-import { DEFAULT_CONFIG_PATH, loadSiteConfig } from "./config.js";
+import { runFanoutAnalyzer } from "./engines/fanout-analyzer.js";
+import { runTechnicalAudit } from "./engines/technical-audit.js";
+import { DEFAULT_CONFIG_PATH, loadSiteConfig, tryLoadSiteConfig } from "./config.js";
 import {
   FaqItemSchema,
   buildArticleJsonLd,
@@ -124,6 +126,44 @@ server.tool(
   async () => {
     const config = await loadSiteConfig(configPath);
     return text(config.trackedPrompts);
+  },
+);
+
+server.tool(
+  "technical_audit",
+  "Fetch raw HTML without executing JavaScript and audit 20+ crawler signals: HTTP, AI robots.txt (GPTBot, ClaudeBot, PerplexityBot, Google-Extended, OAI-SearchBot), canonical, title/H1, meta, headings, image alt, links, Open Graph, and JSON-LD. Returns Before -> After fixes.",
+  {
+    target: z.string().min(1).describe("Page URL, sitemap URL, or local HTML/XML path"),
+    maxPages: z.number().int().positive().optional().describe("Max sitemap pages (default 20)"),
+  },
+  async ({ target, maxPages }) => {
+    const report = await runTechnicalAudit(target, {
+      ...(maxPages !== undefined ? { maxPages } : {}),
+    });
+    return text(report);
+  },
+);
+
+server.tool(
+  "fanout_analyze",
+  "Decompose a buyer prompt into 6–10 query-fan-out sub-queries, score the page ANSWERED/PARTLY/MISSING, and return 40–80 word patches for the EXISTING page only (never new URLs).",
+  {
+    prompt: z.string().min(8).describe("Buyer-intent prompt"),
+    source: z.string().min(1).describe("Page URL or local markdown/HTML file"),
+    dryRun: z
+      .boolean()
+      .optional()
+      .describe("Force heuristic mode even if OPENAI_API_KEY or OPENROUTER_API_KEY is set"),
+  },
+  async ({ prompt, source, dryRun }) => {
+    const config = await tryLoadSiteConfig(configPath);
+    const report = await runFanoutAnalyzer({
+      prompt,
+      source,
+      ...(dryRun === true ? { dryRun: true } : {}),
+      ...(config !== undefined ? { config } : {}),
+    });
+    return text(report);
   },
 );
 

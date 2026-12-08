@@ -4,7 +4,9 @@ import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { Command } from "commander";
 import { ZodError } from "zod";
-import { DEFAULT_CONFIG_PATH, loadSiteConfig } from "./config.js";
+import { runFanoutAnalyzer } from "./engines/fanout-analyzer.js";
+import { runTechnicalAudit } from "./engines/technical-audit.js";
+import { DEFAULT_CONFIG_PATH, loadSiteConfig, tryLoadSiteConfig } from "./config.js";
 import {
   FaqItemSchema,
   buildArticleJsonLd,
@@ -22,7 +24,7 @@ const program = new Command();
 program
   .name("geo-engine")
   .description(
-    "SEO, AEO, and GEO engine: entity JSON-LD, daily 1+1 guardrails, and MCP tools.",
+    "SEO, AEO, and GEO engine: entity JSON-LD, pre-JS technical audit, query fan-out, and MCP tools.",
   )
   .version("0.1.0")
   .option("-c, --config <path>", "Path to site config JSON", DEFAULT_CONFIG_PATH);
@@ -130,6 +132,52 @@ program
     printJson(config.guardrails);
   });
 
+program
+  .command("audit")
+  .description("Fetch raw HTML (no JS) and audit 20+ crawler/AI-bot signals")
+  .argument("<target>", "Page URL, sitemap URL, or local HTML/XML file")
+  .option("--max-pages <n>", "Max sitemap pages to audit", "20")
+  .option("--timeout <ms>", "Fetch timeout in milliseconds", "15000")
+  .action(async (target: string, options: { maxPages: string; timeout: string }) => {
+    const report = await runTechnicalAudit(target, {
+      maxPages: parsePositiveInt(options.maxPages, "max-pages"),
+      timeoutMs: parsePositiveInt(options.timeout, "timeout"),
+    });
+    printJson(report);
+  });
+
+program
+  .command("fanout")
+  .description("Decompose a buyer prompt into query fan-out and score the page; patch the existing URL only")
+  .requiredOption("--prompt <text>", "Buyer-intent prompt")
+  .requiredOption("--source <path>", "Page URL or local markdown/HTML file")
+  .option("--dry-run", "Heuristic fan-out; skip LLM even if API keys exist", false)
+  .option("--model <id>", "OpenAI-compatible model id")
+  .option("--base-url <url>", "OpenAI-compatible API base URL")
+  .option("--timeout <ms>", "Fetch timeout in milliseconds", "15000")
+  .action(
+    async (options: {
+      prompt: string;
+      source: string;
+      dryRun?: boolean;
+      model?: string;
+      baseUrl?: string;
+      timeout: string;
+    }) => {
+      const config = await tryReadConfig();
+      const report = await runFanoutAnalyzer({
+        prompt: options.prompt,
+        source: options.source,
+        timeoutMs: parsePositiveInt(options.timeout, "timeout"),
+        ...(options.dryRun === true ? { dryRun: true } : {}),
+        ...(options.model !== undefined ? { model: options.model } : {}),
+        ...(options.baseUrl !== undefined ? { baseUrl: options.baseUrl } : {}),
+        ...(config !== undefined ? { config } : {}),
+      });
+      printJson(report);
+    },
+  );
+
 await run(program);
 
 async function run(cli: Command): Promise<void> {
@@ -151,6 +199,19 @@ async function run(cli: Command): Promise<void> {
 async function readConfig(): Promise<SiteConfig> {
   const options = program.opts<{ config: string }>();
   return loadSiteConfig(options.config);
+}
+
+async function tryReadConfig(): Promise<SiteConfig | undefined> {
+  const options = program.opts<{ config: string }>();
+  return tryLoadSiteConfig(options.config);
+}
+
+function parsePositiveInt(value: string, flag: string): number {
+  const parsed = Number.parseInt(value, 10);
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    throw new Error(`--${flag} must be a positive integer.`);
+  }
+  return parsed;
 }
 
 async function readFaqItems(path: string): Promise<FaqItem[]> {

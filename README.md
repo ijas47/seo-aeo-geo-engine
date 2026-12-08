@@ -56,9 +56,38 @@ npx geo-engine entity article \
   --description "Why AI Overviews expand a query into many sub-questions." \
   --passage "Google AI Overviews expand a single query into many related sub-questions. Those fan-out questions expose gaps in existing pages. The engine fills one gap per day with a 40 to 80 word passage, then stages the change as a pull request so nothing goes live without review."
 npx geo-engine entity faq --qa ./path/to/faq.json
+npx geo-engine audit https://example.com/page
+npx geo-engine audit https://example.com/sitemap.xml --max-pages 10
+npx geo-engine fanout --prompt "How do I get my SaaS cited in ChatGPT answers?" --source ./README.md --dry-run
 ```
 
 Point at another config with `-c path/to/site.config.json`.
+
+### Technical audit (pre-JS)
+
+`geo-engine audit` fetches the raw HTTP body. It does not execute JavaScript, which matches how many search and AI crawlers still see the page.
+
+Signals include HTTP status, HTTPS, Content-Type, JS-shell detection, `robots.txt` reachability, **GPTBot / ClaudeBot / PerplexityBot / Google-Extended / OAI-SearchBot** allow rules, noindex, canonical presence/conflicts/self-reference, title presence and length, single H1, title↔H1 alignment, heading hierarchy, meta description, image `alt`, internal vs external links, Open Graph (`og:title`, `og:description`, `og:image`, `og:url`), JSON-LD presence and parse validity, `lang`, viewport, charset, and thin raw-HTML word count.
+
+Each signal is `critical`, `warning`, or `pass`, with a concrete **Before → After** fix.
+
+### Query fan-out
+
+`geo-engine fanout` takes a buyer prompt plus a page URL or local markdown/HTML file.
+
+1. Decompose the prompt into 6–10 narrower follow-up queries (LLM when `OPENAI_API_KEY` or `OPENROUTER_API_KEY` is set; heuristic/`--dry-run` otherwise).
+2. Score each sub-query against the page:
+   - **ANSWERED** — matching explicit heading and a standalone 40–80 word passage immediately underneath.
+   - **PARTLY** — the concept is mentioned but buried or not quotable.
+   - **MISSING** — not on the page.
+3. Emit answer-first markdown blocks to **patch the existing page**. It will not recommend thin extra URLs.
+
+```bash
+export OPENAI_API_KEY=...
+# or: export OPENROUTER_API_KEY=...
+# optional: OPENAI_BASE_URL, OPENAI_MODEL, OPENROUTER_MODEL
+npx geo-engine fanout --prompt "Best open-source GEO engine" --source https://example.com/geo
+```
 
 ### MCP
 
@@ -77,6 +106,8 @@ Tools:
 - `entity_graph_jsonld`
 - `get_guardrails`
 - `list_tracked_prompts`
+- `technical_audit`
+- `fanout_analyze`
 
 Example host config:
 
@@ -117,7 +148,7 @@ See `config/site.config.example.json`.
 
 ## Status
 
-v0.1.0 is the foundation: config, entity JSON-LD, CLI, and MCP. The daily 1+1 loop, query fan-out gap filler, citation tracker, and verify-first backlink engine land in follow-up commits on this repo.
+v0.1.0 ships config, entity JSON-LD, the pre-JS technical audit, and the query fan-out analyzer. The daily 1+1 loop, citation tracker, and verify-first backlink engine land in follow-up commits.
 
 ## License
 
