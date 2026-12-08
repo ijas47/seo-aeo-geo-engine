@@ -5,9 +5,12 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { z } from "zod";
 import { loadGa4Report } from "./connectors/ga4.js";
 import { loadGscReport } from "./connectors/gsc.js";
+import { runCitationMonitor } from "./engines/ai-citation-monitor.js";
+import { runBacklinkVerifier } from "./engines/backlink-verifier.js";
 import { runDailyLoop } from "./engines/daily-loop.js";
 import { runFanoutAnalyzer } from "./engines/fanout-analyzer.js";
 import { runTechnicalAudit } from "./engines/technical-audit.js";
+import type { LlmProvider } from "./lib/llm.js";
 import { DEFAULT_CONFIG_PATH, loadSiteConfig, tryLoadSiteConfig } from "./config.js";
 import {
   FaqItemSchema,
@@ -229,6 +232,55 @@ server.tool(
       ga4: {
         ...(ga4Csv !== undefined ? { csv: ga4Csv } : {}),
       },
+    });
+    return text(report);
+  },
+);
+
+server.tool(
+  "ai_citations",
+  "Score tracked prompts against AI engines for brand mention status, fact accuracy vs exactFacts, competitor mentions, and third-party citation URLs. Defaults to fixture/dry-run so MCP does not persist unless persist is true.",
+  {
+    fixture: z.string().optional().describe("Path to recorded answers JSON"),
+    engines: z.array(z.enum(["openai", "openrouter", "gemini", "perplexity"])).optional(),
+    limit: z.number().int().positive().optional(),
+    dryRun: z.boolean().optional().describe("Default true"),
+    persist: z.boolean().optional().describe("Write data/ai-visibility.json"),
+  },
+  async ({ fixture, engines, limit, dryRun, persist }) => {
+    const config = await loadSiteConfig(configPath);
+    const report = await runCitationMonitor({
+      config,
+      dryRun: persist === true ? false : dryRun !== false,
+      ...(fixture !== undefined ? { fixture } : {}),
+      ...(engines !== undefined ? { engines: engines as LlmProvider[] } : {}),
+      ...(limit !== undefined ? { limit } : {}),
+    });
+    return text(report);
+  },
+);
+
+server.tool(
+  "verify_backlinks",
+  "Verify live URLs (listicle gaps, unlinked mentions, broken competitor backlinks) and return a manual outreach queue. Never sends email. Defaults to dry-run (no data/ writes).",
+  {
+    candidates: z.string().optional(),
+    visibility: z.string().optional(),
+    unlinked: z.string().optional(),
+    broken: z.string().optional(),
+    dryRun: z.boolean().optional().describe("Default true"),
+    maxPages: z.number().int().positive().optional(),
+  },
+  async ({ candidates, visibility, unlinked, broken, dryRun, maxPages }) => {
+    const config = await loadSiteConfig(configPath);
+    const report = await runBacklinkVerifier({
+      config,
+      dryRun: dryRun !== false,
+      ...(candidates !== undefined ? { candidates } : {}),
+      ...(visibility !== undefined ? { visibility } : {}),
+      ...(unlinked !== undefined ? { unlinked } : {}),
+      ...(broken !== undefined ? { broken } : {}),
+      ...(maxPages !== undefined ? { maxPages } : {}),
     });
     return text(report);
   },

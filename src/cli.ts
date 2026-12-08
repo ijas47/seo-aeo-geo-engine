@@ -6,9 +6,12 @@ import { Command } from "commander";
 import { ZodError } from "zod";
 import { loadGa4Report } from "./connectors/ga4.js";
 import { loadGscReport } from "./connectors/gsc.js";
+import { runCitationMonitor } from "./engines/ai-citation-monitor.js";
+import { runBacklinkVerifier } from "./engines/backlink-verifier.js";
 import { runDailyLoop } from "./engines/daily-loop.js";
 import { runFanoutAnalyzer } from "./engines/fanout-analyzer.js";
 import { runTechnicalAudit } from "./engines/technical-audit.js";
+import type { LlmProvider } from "./lib/llm.js";
 import { DEFAULT_CONFIG_PATH, loadSiteConfig, tryLoadSiteConfig } from "./config.js";
 import {
   FaqItemSchema,
@@ -27,7 +30,7 @@ const program = new Command();
 program
   .name("geo-engine")
   .description(
-    "SEO, AEO, and GEO engine: entity JSON-LD, pre-JS technical audit, query fan-out, GSC/GA4 connectors, and the daily 1+1 staged loop.",
+    "SEO, AEO, and GEO engine: entity JSON-LD, pre-JS technical audit, query fan-out, GSC/GA4 connectors, daily 1+1 loop, AI citation monitor, and verify-first backlinks.",
   )
   .version("0.1.0")
   .option("-c, --config <path>", "Path to site config JSON", DEFAULT_CONFIG_PATH);
@@ -257,6 +260,74 @@ program
     },
   );
 
+program
+  .command("citations")
+  .description("Query configured AI engines for tracked prompts and score brand citations, fact accuracy, competitors, and third-party URLs")
+  .option("--engines <list>", "Comma-separated: openai,gemini,perplexity,openrouter")
+  .option("--limit <n>", "Max tracked prompts to query")
+  .option("--fixture <path>", "Recorded AI answers JSON (no API keys required)")
+  .option("--out <path>", "Persist timestamped runs (default data/ai-visibility.json)")
+  .option("--dry-run", "Score only; do not write data/ai-visibility.json", false)
+  .action(
+    async (options: {
+      engines?: string;
+      limit?: string;
+      fixture?: string;
+      out?: string;
+      dryRun?: boolean;
+    }) => {
+      const config = await readConfig();
+      const engines = parseEngines(options.engines);
+      const report = await runCitationMonitor({
+        config,
+        ...(engines !== undefined ? { engines } : {}),
+        ...(options.limit !== undefined ? { limit: parsePositiveInt(options.limit, "limit") } : {}),
+        ...(options.fixture !== undefined ? { fixture: options.fixture } : {}),
+        ...(options.out !== undefined ? { persistPath: options.out } : {}),
+        ...(options.dryRun === true ? { dryRun: true } : {}),
+      });
+      printJson(report);
+    },
+  );
+
+program
+  .command("backlinks")
+  .description("Verify live URLs before outreach; export a manual review queue (never sends email)")
+  .option("--from-visibility <path>", "ai-visibility.json or a citations report")
+  .option("--unlinked <path>", "CSV/JSON of unlinked brand mention URLs")
+  .option("--broken <path>", "CSV/JSON of dead competitor backlink URLs")
+  .option("--candidates <path>", "JSON/CSV candidate list")
+  .option("--out-dir <path>", "Directory for verified-backlink-queue.json/csv (default data/)")
+  .option("--max-pages <n>", "Max URLs to fetch live", "40")
+  .option("--timeout <ms>", "Fetch timeout in milliseconds", "15000")
+  .option("--dry-run", "Verify but do not write queue files", false)
+  .action(
+    async (options: {
+      fromVisibility?: string;
+      unlinked?: string;
+      broken?: string;
+      candidates?: string;
+      outDir?: string;
+      maxPages: string;
+      timeout: string;
+      dryRun?: boolean;
+    }) => {
+      const config = await readConfig();
+      const report = await runBacklinkVerifier({
+        config,
+        maxPages: parsePositiveInt(options.maxPages, "max-pages"),
+        timeoutMs: parsePositiveInt(options.timeout, "timeout"),
+        ...(options.fromVisibility !== undefined ? { visibility: options.fromVisibility } : {}),
+        ...(options.unlinked !== undefined ? { unlinked: options.unlinked } : {}),
+        ...(options.broken !== undefined ? { broken: options.broken } : {}),
+        ...(options.candidates !== undefined ? { candidates: options.candidates } : {}),
+        ...(options.outDir !== undefined ? { outDir: options.outDir } : {}),
+        ...(options.dryRun === true ? { dryRun: true } : {}),
+      });
+      printJson(report);
+    },
+  );
+
 await run(program);
 
 async function run(cli: Command): Promise<void> {
@@ -283,6 +354,22 @@ async function readConfig(): Promise<SiteConfig> {
 async function tryReadConfig(): Promise<SiteConfig | undefined> {
   const options = program.opts<{ config: string }>();
   return tryLoadSiteConfig(options.config);
+}
+
+function parseEngines(value: string | undefined): LlmProvider[] | undefined {
+  if (value === undefined || value.trim().length === 0) {
+    return undefined;
+  }
+  const allowed: LlmProvider[] = ["openai", "openrouter", "gemini", "perplexity"];
+  const engines: LlmProvider[] = [];
+  for (const part of value.split(",")) {
+    const engine = part.trim().toLowerCase();
+    if (!allowed.includes(engine as LlmProvider)) {
+      throw new Error(`Unknown engine "${part.trim()}". Use openai, gemini, perplexity, or openrouter.`);
+    }
+    engines.push(engine as LlmProvider);
+  }
+  return engines;
 }
 
 function parsePositiveInt(value: string, flag: string): number {

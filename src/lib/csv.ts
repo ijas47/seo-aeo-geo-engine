@@ -154,3 +154,22 @@ function parseCsvRows(text: string): string[][] {
 function stripBom(text: string): string {
   return text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
 }
+
+export function toCsv(
+  headers: string[],
+  rows: Array<Record<string, string | number | boolean | undefined | null>>,
+): string {
+  const lines = [headers.map(csvEscape).join(",")];
+  for (const row of rows) {
+    lines.push(headers.map((header) => csvEscape(row[header])).join(","));
+  }
+  return `${lines.join("\n")}\n`;
+}
+
+function csvEscape(value: string | number | boolean | undefined | null): string {
+  const text = value === undefined || value === null ? "" : String(value);
+  if (/[",\n\r]/.test(text)) {
+    return `"${text.replace(/"/g, '""')}"`;
+  }
+  return text;
+}

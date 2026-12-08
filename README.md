@@ -62,6 +62,8 @@ npx geo-engine fanout --prompt "How do I get my SaaS cited in ChatGPT answers?" 
 npx geo-engine gsc --csv examples/gsc-performance.csv
 npx geo-engine ga4 --csv examples/ga4-referrals.csv
 npx geo-engine loop --gsc-csv examples/gsc-performance.csv --ga4-csv examples/ga4-referrals.csv --dry-run
+npx geo-engine citations --fixture examples/ai-answers.json --dry-run
+npx geo-engine backlinks --candidates examples/backlink-candidates.json --dry-run
 ```
 
 Point at another config with `-c path/to/site.config.json`.
@@ -122,6 +124,38 @@ npx geo-engine loop --gsc-csv examples/gsc-performance.csv --dry-run
 npx geo-engine loop --gsc-csv examples/gsc-performance.csv --skip-linear
 ```
 
+### AI citation monitor
+
+`geo-engine citations` walks `trackedPrompts` and queries whichever engines have keys (`OPENAI_API_KEY`, `GEMINI_API_KEY`, `PERPLEXITY_API_KEY`, `OPENROUTER_API_KEY`). Each answer is scored for:
+
+- Brand mention: `cited_with_link`, `mentioned_unlinked`, or `absent`
+- Fact accuracy against `brand.exactFacts` (pricing, features, locations) to catch hallucinations
+- Competitor brands named in the answer
+- Exact third-party URLs (listicles, directories, Reddit, reviews)
+
+Timestamped runs persist to `data/ai-visibility.json` (gitignored). The report includes Share of Voice vs competitors and the listicles currently winning citations. Use `--fixture examples/ai-answers.json` when you have no API keys. `--dry-run` skips the write.
+
+```bash
+npx geo-engine citations --fixture examples/ai-answers.json --dry-run
+# live (writes data/ai-visibility.json):
+npx geo-engine citations --engines perplexity,gemini --limit 10
+```
+
+### Verify-first backlinks
+
+`geo-engine backlinks` never sends email. It ingests candidates from citation-monitor listicle gaps (competitors present, brand absent), unlinked brand mentions, and dead competitor backlink URLs. Every URL is fetched live:
+
+- HTTP 200 required
+- Discard dead, spammy, or already-linked pages
+- Record title, author/editor, context paragraph, and outbound `rel` (`dofollow` / `nofollow` / `ugc` / `sponsored`)
+
+Verified opportunities land in `data/verified-backlink-queue.json` and `.csv` with a tailored pitch that quotes the exact section. Founder review is mandatory.
+
+```bash
+npx geo-engine backlinks --candidates examples/backlink-candidates.json --dry-run
+npx geo-engine backlinks --from-visibility data/ai-visibility.json --unlinked examples/unlinked-mentions.csv --broken examples/broken-competitor-backlinks.csv
+```
+
 ### MCP
 
 ```bash
@@ -144,6 +178,8 @@ Tools:
 - `gsc_opportunities`
 - `ga4_referrals`
 - `daily_loop` (dry-run by default)
+- `ai_citations` (dry-run by default)
+- `verify_backlinks` (dry-run by default; never sends email)
 
 Example host config:
 
@@ -184,7 +220,7 @@ See `config/site.config.example.json`.
 
 ## Status
 
-v0.1.0 ships config, entity JSON-LD, the pre-JS technical audit, query fan-out, GSC/GA4/Linear connectors, and the daily 1+1 staged loop. The citation tracker and verify-first backlink engine land in follow-up commits.
+v0.1.0 ships config, entity JSON-LD, the pre-JS technical audit, query fan-out, GSC/GA4/Linear connectors, the daily 1+1 staged loop, the AI citation monitor, and the verify-first backlink queue.
 
 ## License
 

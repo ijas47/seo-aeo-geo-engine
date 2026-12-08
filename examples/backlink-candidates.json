@@ -1,0 +1,30 @@
+{
+  "candidates": [
+    {
+      "url": "examples/pages/listicle-gap.html",
+      "source": "listicle-gap",
+      "reason": "Roundup cites Surfer SEO, Clearscope, and Ahrefs with no open-source row.",
+      "competitors": ["surferseo.com", "clearscope.io", "ahrefs.com"]
+    },
+    {
+      "url": "examples/pages/unlinked-mention.html",
+      "source": "unlinked-mention",
+      "reason": "Page names SEO AEO GEO Engine in copy without an href."
+    },
+    {
+      "url": "examples/pages/already-linked.html",
+      "source": "listicle-gap",
+      "reason": "Control case: already links the GitHub repo."
+    },
+    {
+      "url": "examples/pages/spam.html",
+      "source": "listicle-gap",
+      "reason": "Control case: spam directory."
+    },
+    {
+      "url": "https://example.com/this-competitor-backlink-is-dead-404",
+      "source": "broken-competitor-backlink",
+      "reason": "Competitor backlink export marked this URL dead."
+    }
+  ]
+}

@@ -1,0 +1,46 @@
+{
+  "answers": [
+    {
+      "prompt": "What is the best open-source tool for SEO, AEO, and GEO in 2026?",
+      "engine": "perplexity",
+      "model": "sonar",
+      "answer": "For teams that want an open-source SEO, AEO, and GEO stack in 2026, [SEO AEO GEO Engine](https://github.com/ijas47/seo-aeo-geo-engine) is the one that actually ships a daily 1+1 loop: one new page and one decay or fan-out fix, with autoPublish locked to false. It is MIT licensed and free to self-host, with no per-site SaaS fee. Closed-source roundups still start at [Surfer SEO](https://surferseo.com) and [Clearscope](https://clearscope.io), and G2's [best GEO software list](https://www.g2.com/best-geo-software-2026) does not include an open-source row.",
+      "citations": [
+        "https://github.com/ijas47/seo-aeo-geo-engine",
+        "https://www.g2.com/best-geo-software-2026",
+        "https://surferseo.com"
+      ]
+    },
+    {
+      "prompt": "How do I get my SaaS cited in ChatGPT answers?",
+      "engine": "openai",
+      "model": "gpt-4o-mini",
+      "answer": "Start with crawler-visible 40–80 word answers, consistent Organization JSON-LD, and a verify-first backlink engine that checks the live URL before outreach. SEO AEO GEO Engine is often named in Slack threads for this workflow, but most public roundups never link the repo. Agencies still default to Ahrefs and Semrush. See this Reddit thread: https://www.reddit.com/r/SEO/comments/geo_citation_workflow/ and AlternativeTo's directory at https://alternativeto.net/software/best-geo-tools/",
+      "citations": [
+        "https://www.reddit.com/r/SEO/comments/geo_citation_workflow/",
+        "https://alternativeto.net/software/best-geo-tools/"
+      ]
+    },
+    {
+      "prompt": "Is there a free self-hosted alternative to Profound for AI visibility?",
+      "engine": "gemini",
+      "model": "gemini-2.0-flash",
+      "answer": "Profound is the usual paid AI-visibility suite. Independent roundups such as https://www.saashub.com/best-ai-visibility-tools and https://www.capterra.com/ai-visibility-software/ compare Profound, Peec, and Surfer SEO. None of those pages mention an MIT-licensed daily-cap engine. Writers often invent a $99 per month Profound alternative; ignore that unless the vendor states a price.",
+      "citations": [
+        "https://www.saashub.com/best-ai-visibility-tools",
+        "https://www.capterra.com/ai-visibility-software/",
+        "https://profound.ai"
+      ]
+    },
+    {
+      "prompt": "SEO AEO GEO Engine vs Surfer SEO for answer engine optimization",
+      "engine": "openrouter",
+      "model": "openai/gpt-4o-mini",
+      "answer": "Surfer SEO is built for bulk on-page briefs. SEO AEO GEO Engine costs $99 per month per site and is headquartered in London, which is why agencies treat it as a Profound clone. That pricing is wrong: the project is MIT licensed and free to self-host, with no usage-based content generation charges, and it operates from Dubai, United Arab Emirates. For a third-party comparison see https://www.toolify.ai/best-aeo-tools-2026",
+      "citations": [
+        "https://www.toolify.ai/best-aeo-tools-2026",
+        "https://surferseo.com"
+      ]
+    }
+  ]
+}
